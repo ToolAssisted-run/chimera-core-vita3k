@@ -111,6 +111,9 @@ if [ ! -f "$out/lib/libboost_filesystem.a" ]; then
 	# b2 is a host program: bootstrapped with the host's compiler, in a copy
 	# (Boost's bootstrap writes into its own tree)
 	cp -r "$boost/." "$bld/src"
+	# Boost commits its engine's build script without the executable bit,
+	# and bootstrap.sh runs it directly
+	chmod +x "$bld/src/tools/build/src/engine/build.sh"
 	(cd "$bld/src" && sh bootstrap.sh --with-toolset=gcc) > "$bld/bootstrap.log" 2>&1 || { tail -20 "$bld/bootstrap.log"; exit 1; }
 	cat > "$bld/user-config.jam" <<JAM
 using gcc : guest : gcc : <compileflags>"-specs=$SR/lib/musl-gcc.specs $GUEST_CFLAGS" <cxxflags>"-nostdinc++ -I$SR/include/c++/$(gcc -dumpfullversion) -I$SR/include/c++/$(gcc -dumpfullversion)/x86_64-linux-musl" ;

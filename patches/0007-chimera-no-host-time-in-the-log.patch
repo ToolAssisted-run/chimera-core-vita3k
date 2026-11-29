@@ -1,7 +1,7 @@
 diff --git a/vita3k/util/src/logging.cpp b/vita3k/util/src/logging.cpp
 --- a/vita3k/util/src/logging.cpp
 +++ b/vita3k/util/src/logging.cpp
-@@ -40,7 +40,13 @@
+@@ -41,7 +41,13 @@
  namespace logging {
  
  static const fs::path &LOG_FILE_NAME = "vita3k.log";

@@ -1,11 +1,14 @@
 diff --git a/external/CMakeLists.txt b/external/CMakeLists.txt
 --- a/external/CMakeLists.txt
 +++ b/external/CMakeLists.txt
-@@ -273,7 +273,22 @@
+@@ -280,10 +280,25 @@ target_include_directories(vma INTERFACE
  if(ANDROID)
  	set(USE_STATIC_ANDROID_FFMPEG ON)
  endif()
 -add_subdirectory(ffmpeg)
+-if(MINGW)
+-	# libavutil needs bcrypt; Boost.Filesystem used to pull it in
+-	target_link_libraries(ffmpeg INTERFACE bcrypt)
 +if(CHIMERA_FFMPEG_DIR)
 +	# FFmpeg built from source for the core, the same in both of its flavours
 +	# (waterbox/build-deps.sh), in place of upstream's prebuilt download
@@ -21,11 +24,14 @@ diff --git a/external/CMakeLists.txt b/external/CMakeLists.txt
 +		"${CHIMERA_FFMPEG_DIR}/lib/libavutil.a")
 +else()
 +	add_subdirectory(ffmpeg)
-+endif()
++	if(MINGW)
++		# libavutil needs bcrypt; Boost.Filesystem used to pull it in
++		target_link_libraries(ffmpeg INTERFACE bcrypt)
++	endif()
+ endif()
  
  if(APPLE OR NOT FORCE_BUILD_OPENSSL_MAC)
- 	execute_process(
-@@ -365,6 +380,9 @@
+@@ -376,6 +391,9 @@ target_link_libraries(crypto INTERFACE OpenSSL::Crypto)
  # Must be after openssl
  add_subdirectory(psvpfstools)
  
@@ -35,7 +41,7 @@ diff --git a/external/CMakeLists.txt b/external/CMakeLists.txt
  find_package(CURL QUIET)
  if(NOT CURL_FOUND)
  	message("System curl not found, compiling curl from source")
-@@ -393,6 +411,7 @@
+@@ -404,6 +422,7 @@ else()
  	add_library(libcurl INTERFACE)
  	target_link_libraries(libcurl INTERFACE CURL::libcurl)
  endif()
@@ -43,7 +49,7 @@ diff --git a/external/CMakeLists.txt b/external/CMakeLists.txt
  
  
  file(GLOB LIBATRAC9_SOURCES
-@@ -467,7 +486,7 @@
+@@ -478,7 +497,7 @@ endif()
  # Use XDG desktop portals on Linux
  set(NFD_PORTAL ON)
  
@@ -55,7 +61,7 @@ diff --git a/external/CMakeLists.txt b/external/CMakeLists.txt
 diff --git a/vita3k/app/CMakeLists.txt b/vita3k/app/CMakeLists.txt
 --- a/vita3k/app/CMakeLists.txt
 +++ b/vita3k/app/CMakeLists.txt
-@@ -24,7 +24,7 @@
+@@ -24,7 +24,7 @@ if(WIN32)
  	target_link_libraries(app PRIVATE dwmapi)
  endif()
  
@@ -63,14 +69,14 @@ diff --git a/vita3k/app/CMakeLists.txt b/vita3k/app/CMakeLists.txt
 +if (LINUX AND NOT CHIMERA_HEADLESS)
      find_package(X11 REQUIRED)
      target_link_libraries(app PRIVATE ${X11_LIBRARIES})
- endif()
+ 
 diff --git a/vita3k/util/CMakeLists.txt b/vita3k/util/CMakeLists.txt
 --- a/vita3k/util/CMakeLists.txt
 +++ b/vita3k/util/CMakeLists.txt
-@@ -18,7 +18,12 @@
+@@ -18,7 +18,12 @@ add_library(
  
  target_include_directories(util PUBLIC include)
- target_link_libraries(util PUBLIC ${Boost_LIBRARIES} fmt spdlog http mem)
+ target_link_libraries(util PUBLIC fmt spdlog http mem)
 -target_link_libraries(util PRIVATE libcurl crypto SDL3::SDL3)
 +if(CHIMERA_HEADLESS)
 +	# no network: no curl
@@ -81,6 +87,27 @@ diff --git a/vita3k/util/CMakeLists.txt b/vita3k/util/CMakeLists.txt
  if(CHIMERA_HEADLESS)
  	target_link_libraries(util PUBLIC chimera)
  endif()
+diff --git a/vita3k/util/include/util/vector_utils.h b/vita3k/util/include/util/vector_utils.h
+--- a/vita3k/util/include/util/vector_utils.h
++++ b/vita3k/util/include/util/vector_utils.h
+@@ -36,13 +36,14 @@ template <typename T, typename A = std::allocator<T>, typename H = std::hash<T>,
+ std::vector<T, A> merge_vectors(const std::vector<T, A> &cur, const std::vector<T, A> &append) {
+     std::vector<T, A> new_vector(cur.get_allocator());
+     new_vector.reserve(cur.size() + append.size());
+-    new_vector.append_range(cur);
+-    new_vector.append_range(append);
++    // chimera: libstdc++ 14 has no append_range or assign_range (GCC 15 does)
++    new_vector.insert(new_vector.end(), cur.begin(), cur.end());
++    new_vector.insert(new_vector.end(), append.begin(), append.end());
+ 
+     std::unordered_set<T, H, P, A> s;
+     for (auto &&i : new_vector)
+         s.insert(std::move(i));
+-    new_vector.assign_range(s);
++    new_vector.assign(s.begin(), s.end());
+     std::ranges::sort(new_vector, std::less<>{});
+     return new_vector;
+ }
 diff --git a/vita3k/util/src/net_utils.cpp b/vita3k/util/src/net_utils.cpp
 --- a/vita3k/util/src/net_utils.cpp
 +++ b/vita3k/util/src/net_utils.cpp
@@ -94,7 +121,7 @@ diff --git a/vita3k/util/src/net_utils.cpp b/vita3k/util/src/net_utils.cpp
  
  #ifdef _WIN32
  #include <iphlpapi.h>
-@@ -335,6 +337,11 @@
+@@ -335,6 +337,11 @@ bool socketSetBlocking(int sockfd, bool blocking) {
  }
  
  std::string get_web_response(const std::string &url) {
@@ -106,7 +133,7 @@ diff --git a/vita3k/util/src/net_utils.cpp b/vita3k/util/src/net_utils.cpp
      auto curl = curl_easy_init();
      if (!curl)
          return {};
-@@ -365,6 +372,7 @@
+@@ -365,6 +372,7 @@ std::string get_web_response(const std::string &url) {
          return response_string;
  
      return {};

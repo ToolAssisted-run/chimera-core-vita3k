@@ -1,9 +1,9 @@
 diff --git a/vita3k/renderer/src/vulkan/surface_cache.cpp b/vita3k/renderer/src/vulkan/surface_cache.cpp
 --- a/vita3k/renderer/src/vulkan/surface_cache.cpp
 +++ b/vita3k/renderer/src/vulkan/surface_cache.cpp
-@@ -119,6 +119,22 @@
- 
-     destroy_queue.add(info.alternate_view);
+@@ -202,6 +202,22 @@ void VKSurfaceCache::destroy_surface(ColorSurfaceCacheInfo &info) {
+     info.alternate_views.clear();
+     destroy_queue.add(info.mip_view);
  
 +    // chimera: the scaled-down copy a surface sync blits into, and the buffer
 +    // it copies to, are made at the surface's size the first time and kept.

@@ -11,7 +11,7 @@ diff --git a/vita3k/renderer/src/vulkan/overlay_renderer.cpp b/vita3k/renderer/s
  
  #include <algorithm>
  #include <chrono>
-@@ -1058,9 +1061,20 @@
+@@ -1058,9 +1061,20 @@ void OverlayRenderer::render(vk::CommandBuffer cmd_buffer,
                  viewport_w, viewport_h, viewport_x, viewport_y);
          }
  

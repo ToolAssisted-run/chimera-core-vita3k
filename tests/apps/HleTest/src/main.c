@@ -5,8 +5,9 @@
  *       machine time across 10000 sceKernelGetThreadId calls, read with
  *       sceKernelGetProcessTimeWide (each call costs the machine 1 us);
  *   sleeps=50 max_late_us=M total_late_us=T
- *       a thread sleeping 100 us, 50 times, while the main thread spins in
- *       its own code: how much longer than 100 us each sleep took.
+ *       a thread sleeping 300 us, 50 times, while the main thread spins in
+ *       its own code: how much longer than 300 us each sleep took (300: the
+ *       Vita makes a shorter delay last 200 us, and Vita3K does too).
  *
  * CC0. */
 #include <psp2/io/fcntl.h>
@@ -19,7 +20,7 @@
 
 #define CALLS 10000
 #define SLEEPS 50
-#define SLEEP_US 100
+#define SLEEP_US 300
 
 static volatile int g_done;
 static int g_max_late, g_total_late;

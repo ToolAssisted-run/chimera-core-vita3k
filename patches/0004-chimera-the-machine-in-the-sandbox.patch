@@ -1,7 +1,7 @@
 diff --git a/external/CMakeLists.txt b/external/CMakeLists.txt
 --- a/external/CMakeLists.txt
 +++ b/external/CMakeLists.txt
-@@ -128,6 +128,15 @@
+@@ -127,6 +127,15 @@ set(DYNARMIC_TESTS OFF CACHE BOOL "")
  set(DYNARMIC_NO_BUNDLED_FMT ON CACHE BOOL "")
  set(DYNARMIC_FRONTENDS "A32" CACHE STRING "")
  add_subdirectory(dynarmic)
@@ -20,7 +20,7 @@ diff --git a/external/CMakeLists.txt b/external/CMakeLists.txt
 diff --git a/vita3k/app/src/app_init.cpp b/vita3k/app/src/app_init.cpp
 --- a/vita3k/app/src/app_init.cpp
 +++ b/vita3k/app/src/app_init.cpp
-@@ -561,7 +561,13 @@
+@@ -576,7 +576,13 @@ bool late_init(EmuEnvState &state) {
      // the renderer is not using it yet, just storing it for later uses
      state.renderer->late_init(state.cfg, state.app_path, state.mem);
  
@@ -37,9 +37,9 @@ diff --git a/vita3k/app/src/app_init.cpp b/vita3k/app/src/app_init.cpp
 diff --git a/vita3k/mem/src/mem.cpp b/vita3k/mem/src/mem.cpp
 --- a/vita3k/mem/src/mem.cpp
 +++ b/vita3k/mem/src/mem.cpp
-@@ -73,7 +73,13 @@
+@@ -80,7 +80,13 @@ bool init(MemState &state, const bool use_page_table) {
  
-     assert(state.host_page_size >= 4096); // Limit imposed by Unicorn.
+     state.invalid_access_logged.clear();
  
 +#ifdef CHIMERA_GUEST
 +    // the sandbox places the reservation in its own arena: a hint outside it
@@ -51,7 +51,7 @@ diff --git a/vita3k/mem/src/mem.cpp b/vita3k/mem/src/mem.cpp
  
  #ifdef _WIN32
      state.memory = Memory(static_cast<uint8_t *>(VirtualAlloc(preferred_address, TOTAL_MEM_SIZE, MEM_RESERVE, PAGE_NOACCESS)), delete_memory);
-@@ -648,6 +654,17 @@
+@@ -726,6 +732,17 @@ static void signal_handler(int sig, siginfo_t *info, void *uct) noexcept {
      return;
  }
  
@@ -69,7 +69,7 @@ diff --git a/vita3k/mem/src/mem.cpp b/vita3k/mem/src/mem.cpp
  static void register_access_violation_handler(const AccessViolationHandler &handler) {
      access_violation_handler = handler;
      struct sigaction sa;
-@@ -665,5 +682,6 @@
+@@ -743,5 +760,6 @@ static void register_access_violation_handler(const AccessViolationHandler &hand
      }
  #endif
  }
@@ -79,7 +79,7 @@ diff --git a/vita3k/mem/src/mem.cpp b/vita3k/mem/src/mem.cpp
 diff --git a/vita3k/util/src/logging.cpp b/vita3k/util/src/logging.cpp
 --- a/vita3k/util/src/logging.cpp
 +++ b/vita3k/util/src/logging.cpp
-@@ -159,6 +159,13 @@
+@@ -162,6 +162,13 @@ ExitCode add_sink(const fs::path &log_path) {
  }
  
  void rebuild_default_logger() {
@@ -93,11 +93,11 @@ diff --git a/vita3k/util/src/logging.cpp b/vita3k/util/src/logging.cpp
      std::call_once(s_async_logging_once, []() {
          spdlog::init_thread_pool(ASYNC_LOG_QUEUE_SIZE, 1);
      });
-@@ -172,6 +179,7 @@
+@@ -175,6 +182,7 @@ void rebuild_default_logger() {
          duplicate_filter,
          spdlog::thread_pool(),
          spdlog::async_overflow_policy::overrun_oldest);
 +#endif
      spdlog::set_default_logger(std::move(logger));
      spdlog::set_pattern(LOG_PATTERN);
- }
+     spdlog::flush_on(spdlog::level::trace);

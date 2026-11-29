@@ -222,7 +222,8 @@ fi
 # of times a second. HleTest times 10000 calls with the machine's own clock;
 # the same run with calls free is the control, and the two differ by exactly
 # the 10000 calls and the closing clock read, a microsecond each. Its second
-# half: a thread sleeping 100 us while the main thread spins wakes on time
+# half: a thread sleeping 300 us (Vita3K, as the Vita, makes a shorter delay last
+# 200 us: upstream f0e72e3c) while the main thread spins wakes on time
 # (a fresh slice stops at the next deadline), and a thread running alone is
 # not stopped after every block (the yield count).
 hle_result() { tr '\n' ' ' <"$work/$1-sd/data/hletest/result.txt" 2>/dev/null; }
@@ -242,11 +243,11 @@ fi
 if ! cmp -s "$work/hletest.out" "$work/hletest-n.out" || ! diff -r "$work/hletest-sd" "$work/hletest-n-sd" >/dev/null; then
 	fail "hletest: native and sandbox differ"
 elif [ -z "$late" ] || [ "$late" -gt 3 ]; then
-	fail "a sleeping thread woke late while another spun: up to $late us after its 100 us"
+	fail "a sleeping thread woke late while another spun: up to $late us after its 300 us"
 elif [ -z "$yields" ] || [ "$yields" -gt 1000 ]; then
 	fail "a thread running alone gave way $yields times in 120 frames (stopped after every block?)"
 else
-	pass "a 100 us sleep while another thread spins ends at most $late us late (its two calls), and the run gave way $yields times; native == sandbox"
+	pass "a 300 us sleep while another thread spins ends at most $late us late (its two calls), and the run gave way $yields times; native == sandbox"
 fi
 
 # States, on the app that draws through the GPU. A load puts the whole machine
@@ -691,12 +692,26 @@ if ! python3 "$here/tests/audio-oracle.py" "$work/audiotest.raw" 130 --drop-one 
 else
 	fail "the audio oracle passes the sound with a sample taken out: it cannot see a glitch"
 fi
-r=$(sandboxed threadtest-nosync threadtest.vpk 100 --rerecord --no-surface-sync)
-grep '^frame' "$work/threadtest-nosync.out" >"$work/threadtest-nosync.got"
-if [ "$r" = 0 ] && ! cmp -s "$work/threadtest-rerecord.want" "$work/threadtest-nosync.got"; then
-	pass "a state holds the pictures only through surface sync - without it, $(diff "$work/threadtest-rerecord.want" "$work/threadtest-nosync.got" | grep -c '^>') of 10 pictures differ under rerecord"
+# A state carries a picture only through surface sync, which writes every
+# finished scene to the machine's memory. StillTest draws one picture and
+# keeps it on screen without drawing again (ThreadTest draws every frame anew,
+# and each frame's picture is shown in the frame it is drawn, so none of its
+# pictures lives across a load). With a load before every frame the picture
+# must stay with surface sync, and must be lost without it.
+rs=$(sandboxed stilltest stilltest.vpk 100)
+grep '^frame' "$work/stilltest.out" >"$work/stilltest.want"
+r=$(sandboxed stilltest-rerecord stilltest.vpk 100 --rerecord)
+grep '^frame' "$work/stilltest-rerecord.out" >"$work/stilltest-rerecord.got"
+rn=$(sandboxed stilltest-nosync stilltest.vpk 100 --rerecord --no-surface-sync)
+grep '^frame' "$work/stilltest-nosync.out" >"$work/stilltest-nosync.got"
+if [ "$rs" != 0 ] || [ "$r" != 0 ] || [ "$rn" != 0 ]; then
+	fail "stilltest did not run (exit $rs, $r, $rn)"
+elif ! cmp -s "$work/stilltest.want" "$work/stilltest-rerecord.got"; then
+	fail "a picture drawn once is lost by a load before every frame, with surface sync - $(diff "$work/stilltest.want" "$work/stilltest-rerecord.got" | grep -c '^>') of 10 pictures differ"
+elif cmp -s "$work/stilltest.want" "$work/stilltest-nosync.got"; then
+	fail "stilltest without surface sync survives a load before every frame: the state tests cannot see a lost picture"
 else
-	fail "threadtest without surface sync survives a load before every frame (exit $r): the state legs cannot see a lost picture"
+	pass "a state holds a picture drawn once through surface sync - with it 10 of 10 pictures stay under a load before every frame, without it $(diff "$work/stilltest.want" "$work/stilltest-nosync.got" | grep -c '^>') of 10 differ"
 fi
 
 # The Vulkan renderer (the Renderer setting's "vulkan-hw"), drawing through
@@ -793,12 +808,22 @@ else
 	fi
 	rm -f "$state"
 
-	r=$(sandboxed threadtest-vk-nosync threadtest.vpk 100 $vk --rerecord --no-surface-sync)
-	grep '^frame' "$work/threadtest-vk-nosync.out" >"$work/threadtest-vk-nosync.got"
-	if [ "$r" = 0 ] && ! cmp -s "$work/threadtest-vk-rerecord.want" "$work/threadtest-vk-nosync.got"; then
-		pass "Vulkan: a state holds the pictures only because every scene is written to memory - without that, $(diff "$work/threadtest-vk-rerecord.want" "$work/threadtest-vk-nosync.got" | grep -c '^>') of 10 pictures differ"
+	# the picture drawn once (StillTest, as with OpenGL above): kept by a load
+	# before every frame when every scene is written to memory, lost without that
+	rs=$(sandboxed stilltest-vk stilltest.vpk 100 $vk)
+	grep '^frame' "$work/stilltest-vk.out" >"$work/stilltest-vk.want"
+	r=$(sandboxed stilltest-vk-rerecord stilltest.vpk 100 $vk --rerecord)
+	grep '^frame' "$work/stilltest-vk-rerecord.out" >"$work/stilltest-vk-rerecord.got"
+	rn=$(sandboxed stilltest-vk-nosync stilltest.vpk 100 $vk --rerecord --no-surface-sync)
+	grep '^frame' "$work/stilltest-vk-nosync.out" >"$work/stilltest-vk-nosync.got"
+	if [ "$rs" != 0 ] || [ "$r" != 0 ] || [ "$rn" != 0 ]; then
+		fail "Vulkan: stilltest did not run (exit $rs, $r, $rn)"
+	elif ! cmp -s "$work/stilltest-vk.want" "$work/stilltest-vk-rerecord.got"; then
+		fail "Vulkan: a picture drawn once is lost by a load before every frame - $(diff "$work/stilltest-vk.want" "$work/stilltest-vk-rerecord.got" | grep -c '^>') of 10 pictures differ"
+	elif cmp -s "$work/stilltest-vk.want" "$work/stilltest-vk-nosync.got"; then
+		fail "Vulkan: stilltest without the write to memory survives a load before every frame: the state checks cannot see a lost picture"
 	else
-		fail "Vulkan: threadtest without the write to memory survives a load before every frame (exit $r): the state checks cannot see a lost picture"
+		pass "Vulkan: a state holds a picture drawn once because every scene is written to memory - kept under a load before every frame, and without that $(diff "$work/stilltest-vk.want" "$work/stilltest-vk-nosync.got" | grep -c '^>') of 10 differ"
 	fi
 
 	# Nothing the core asked of the bridge was refused, in any run above: a

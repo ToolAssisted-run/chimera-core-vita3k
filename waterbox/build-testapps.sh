@@ -65,4 +65,5 @@ build "$root/tests/apps/AudioTest" audiotest
 build "$root/tests/apps/HleTest" hletest
 build "$root/tests/apps/ResTest" restest
 build "$root/tests/apps/DialogTest" dialogtest
+build "$root/tests/apps/StillTest" stilltest
 ls "$out"

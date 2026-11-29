@@ -1,7 +1,7 @@
 diff --git a/vita3k/CMakeLists.txt b/vita3k/CMakeLists.txt
 --- a/vita3k/CMakeLists.txt
 +++ b/vita3k/CMakeLists.txt
-@@ -107,6 +107,15 @@
+@@ -42,6 +42,15 @@ if(NOT ANDROID AND NOT CHIMERA_HEADLESS)
  	include(${CMAKE_SOURCE_DIR}/cmake/qt6.cmake)
  endif()
  
@@ -17,7 +17,7 @@ diff --git a/vita3k/CMakeLists.txt b/vita3k/CMakeLists.txt
  add_subdirectory(app)
  add_subdirectory(audio)
  add_subdirectory(camera)
-@@ -153,7 +162,7 @@
+@@ -90,7 +99,7 @@ add_subdirectory(packages)
  add_subdirectory(vkutil)
  
  if(CHIMERA_HEADLESS)
@@ -29,7 +29,7 @@ diff --git a/vita3k/CMakeLists.txt b/vita3k/CMakeLists.txt
 diff --git a/vita3k/audio/CMakeLists.txt b/vita3k/audio/CMakeLists.txt
 --- a/vita3k/audio/CMakeLists.txt
 +++ b/vita3k/audio/CMakeLists.txt
-@@ -5,5 +5,9 @@
+@@ -5,5 +5,9 @@ add_library(
      src/impl/sdl_audio.cpp
      src/impl/cubeb_audio.cpp)
  
@@ -108,7 +108,7 @@ diff --git a/vita3k/audio/src/audio.cpp b/vita3k/audio/src/audio.cpp
  
  #include <util/log.h>
  
-@@ -68,6 +71,10 @@
+@@ -68,6 +71,10 @@ void AudioState::set_backend(const std::string &adapter_name) {
      // first delete all ports then delete the backend
      out_ports.clear();
      adapter.reset();
@@ -119,7 +119,7 @@ diff --git a/vita3k/audio/src/audio.cpp b/vita3k/audio/src/audio.cpp
      if (adapter_name == "SDL") {
          adapter = std::make_unique<SDLAudioAdapter>(*this);
      } else if (adapter_name == "Cubeb") {
-@@ -76,6 +83,7 @@
+@@ -76,6 +83,7 @@ void AudioState::set_backend(const std::string &adapter_name) {
          LOG_ERROR("Unknown audio adapter {}", adapter_name);
          return;
      }
@@ -127,7 +127,7 @@ diff --git a/vita3k/audio/src/audio.cpp b/vita3k/audio/src/audio.cpp
      this->audio_backend = adapter_name;
  
      // lock the mutex to make sure nothing happens until the initialisation is done
-@@ -100,6 +108,11 @@
+@@ -103,6 +111,11 @@ void AudioState::audio_output(AudioOutPort &out_port, const void *buffer) {
      if (out_port.stopping)
          return;
  
@@ -988,9 +988,9 @@ new file mode 100644
 diff --git a/vita3k/cpu/src/dynarmic_cpu.cpp b/vita3k/cpu/src/dynarmic_cpu.cpp
 --- a/vita3k/cpu/src/dynarmic_cpu.cpp
 +++ b/vita3k/cpu/src/dynarmic_cpu.cpp
-@@ -17,6 +17,10 @@
- 
+@@ -18,6 +18,10 @@
  #include "cpu/common.h"
+ #include <cpu/arm.h>
  #include <cpu/impl/dynarmic_cpu.h>
 +
 +#ifdef CHIMERA
@@ -999,8 +999,8 @@ diff --git a/vita3k/cpu/src/dynarmic_cpu.cpp b/vita3k/cpu/src/dynarmic_cpu.cpp
  #include <cpu/state.h>
  #include <util/log.h>
  
-@@ -323,10 +327,20 @@
-         cpu->jit->HaltExecution(Dynarmic::HaltReason::UserDefined8);
+@@ -274,10 +278,20 @@ public:
+         cpu.jit->HaltExecution(HALT_IMPORT);
      }
  
 -    void AddTicks(uint64_t ticks) override {}
@@ -1021,9 +1021,9 @@ diff --git a/vita3k/cpu/src/dynarmic_cpu.cpp b/vita3k/cpu/src/dynarmic_cpu.cpp
      }
  };
  
-@@ -347,7 +361,11 @@
-     config.coprocessors[15] = cp15;
-     config.processor_id = core_id;
+@@ -298,7 +312,11 @@ std::unique_ptr<Dynarmic::A32::Jit> DynarmicCPU::make_jit() {
+     config.coprocessors[arm::CP15] = cp15;
+     config.processor_id = processor_id;
      config.optimizations = cpu_opt ? Dynarmic::all_safe_optimizations : Dynarmic::no_optimizations;
 +#ifdef CHIMERA
 +    config.enable_cycle_counting = true;
@@ -1033,28 +1033,28 @@ diff --git a/vita3k/cpu/src/dynarmic_cpu.cpp b/vita3k/cpu/src/dynarmic_cpu.cpp
  
      return std::make_unique<Dynarmic::A32::Jit>(config);
  }
-@@ -368,9 +386,19 @@
-     break_ = false;
-     parent->svc_called = false;
-     Dynarmic::HaltReason halt_reason;
--    do {
-+    for (;;) {
-         halt_reason = jit->Run();
--    } while ((halt_reason == Dynarmic::HaltReason::Step) || (halt_reason == Dynarmic::HaltReason::CacheInvalidation));
-+        if ((halt_reason == Dynarmic::HaltReason::Step) || (halt_reason == Dynarmic::HaltReason::CacheInvalidation))
-+            continue;
+@@ -320,9 +338,19 @@ GuestExit DynarmicCPU::run(RunMode mode) {
+         reason = jit->Step();
+     } else {
+         // Run until the JIT stops for something other than a step or a cache invalidation
+-        do {
++        for (;;) {
+             reason = jit->Run();
+-        } while (reason == Dynarmic::HaltReason::Step || reason == Dynarmic::HaltReason::CacheInvalidation);
++            if (reason == Dynarmic::HaltReason::Step || reason == Dynarmic::HaltReason::CacheInvalidation)
++                continue;
 +#ifdef CHIMERA
-+        // the slice ran out: give way, then carry on where the JIT stopped
-+        if (!halt_reason && vsched_cpu_remaining() == 0) {
-+            vsched_cpu_slice_over();
-+            continue;
-+        }
++            // the slice ran out: give way, then carry on where the JIT stopped
++            if (!reason && vsched_cpu_remaining() == 0) {
++                vsched_cpu_slice_over();
++                continue;
++            }
 +#endif
-+        break;
-+    }
- 
-     return halted;
- }
++            break;
++        }
+     }
+     // The NID is the word after the SVC. A stepped SVC reports the debugger stop with it.
+     if (Dynarmic::Has(reason, HALT_IMPORT))
 diff --git a/vita3k/ctrl/src/ctrl.cpp b/vita3k/ctrl/src/ctrl.cpp
 --- a/vita3k/ctrl/src/ctrl.cpp
 +++ b/vita3k/ctrl/src/ctrl.cpp
@@ -1066,7 +1066,7 @@ diff --git a/vita3k/ctrl/src/ctrl.cpp b/vita3k/ctrl/src/ctrl.cpp
  #include <ctrl/functions.h>
  #include <ctrl/state.h>
  
-@@ -307,7 +308,7 @@
+@@ -393,7 +394,7 @@ int ctrl_get(const SceUID thread_id, EmuEnvState &emuenv, int port, SceCtrlData2
          state.last_vcount[port] = vblank_count;
      }
  
@@ -1078,18 +1078,18 @@ diff --git a/vita3k/ctrl/src/ctrl.cpp b/vita3k/ctrl/src/ctrl.cpp
 diff --git a/vita3k/display/include/display/state.h b/vita3k/display/include/display/state.h
 --- a/vita3k/display/include/display/state.h
 +++ b/vita3k/display/include/display/state.h
-@@ -20,6 +20,7 @@
- #include <kernel/callback.h>
- #include <kernel/thread/wait_queue.h>
+@@ -19,6 +19,7 @@
+ 
+ #include <kernel/types.h>
  #include <mem/ptr.h>
 +#include <util/machine.h>
  #include <util/types.h>
  
  #include <atomic>
-@@ -64,7 +65,7 @@
+@@ -62,7 +63,7 @@ struct DisplayState {
+     // the next frame which will actually be displayed by the renderer
      DisplayFrameInfo next_rendered_frame;
  
-     std::mutex mutex;
 -    std::unique_ptr<std::thread> vblank_thread;
 +    std::unique_ptr<machine::thread> vblank_thread;
      std::atomic<bool> abort{ false };
@@ -1098,45 +1098,51 @@ diff --git a/vita3k/display/include/display/state.h b/vita3k/display/include/dis
 diff --git a/vita3k/display/src/display.cpp b/vita3k/display/src/display.cpp
 --- a/vita3k/display/src/display.cpp
 +++ b/vita3k/display/src/display.cpp
-@@ -39,6 +39,14 @@
-     DisplayState &display = emuenv.display;
+@@ -60,7 +60,17 @@ static void vblank_sync_thread(EmuEnvState &emuenv) {
+     };
  
      while (!display.abort.load()) {
 +#ifdef CHIMERA
-+        // the machine's vblank: vblank k comes at exactly k/60 s of machine
-+        // time, whenever the thread started
++        // the machine's vblank: the console's 60 Hz whatever the settings or the host's screen
++        // say, and vblank k comes at exactly k/60 s of machine time, whenever the thread started
++        const int rate = NATIVE_VBLANK_RATE;
 +        machine::sleep_until(machine::clock::time_point(std::chrono::nanoseconds(
-+            VSCHED_START_NS + (display.vblank_count.load() + 1) * 1000000000ull / TARGET_FPS)));
++            VSCHED_START_NS + (display.vblank_count.load() + 1) * 1000000000ull / NATIVE_VBLANK_RATE)));
 +        if (display.abort.load())
 +            break;
++#else
+         const int rate = current_vblank_rate(display);
 +#endif
-         {
-             const std::lock_guard<std::mutex> guard(display.mutex);
- 
-@@ -67,14 +75,16 @@
-                 return waiter.entry.target_vcount <= display.vblank_count;
-             });
+         display.active_vblank_rate = rate;
+         // the rate can change while the app runs (settings, or the window moving to another screen)
+         if (rate != logged_rate) {
+@@ -117,17 +127,19 @@ static void vblank_sync_thread(EmuEnvState &emuenv) {
+             if (const SimpleEventRef event = emuenv.kernel.kernel_objects.find<SimpleEvent>(display.vblank_event))
+                 event->pulse_and_notify(VBLANK_EVENT_BIT, 0);
          }
 +#ifndef CHIMERA
          const auto time_ms = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-         const auto time_left = TARGET_MICRO_PER_FRAME - (time_ms % TARGET_MICRO_PER_FRAME);
+         const int64_t micro_per_frame = 1000000LL / rate;
+         const auto time_left = micro_per_frame - (time_ms % micro_per_frame);
          std::this_thread::sleep_for(std::chrono::microseconds(time_left));
 +#endif
      }
  }
  
  void start_sync_thread(EmuEnvState &emuenv) {
+     // The kernel owns the event, in the table no guest UID reaches
+     emuenv.display.vblank_event = emuenv.kernel.kernel_objects.add(SimpleEventRef::make(0, "SceDisplayVblank", 0, 0), emuenv.kernel.get_next_uid());
 -    emuenv.display.vblank_thread = std::make_unique<std::thread>(vblank_sync_thread, std::ref(emuenv));
 +    emuenv.display.vblank_thread = std::make_unique<machine::thread>(vblank_sync_thread, std::ref(emuenv));
  }
  
- void wait_vblank(DisplayState &display, KernelState &kernel, const ThreadStatePtr &wait_thread, const uint64_t target_vcount, const bool is_cb) {
+ SceInt32 wait_vblank_start(EmuEnvState &emuenv, ThreadState &thread, int count, bool callbacks) {
 diff --git a/vita3k/gxm/include/gxm/state.h b/vita3k/gxm/include/gxm/state.h
 --- a/vita3k/gxm/include/gxm/state.h
 +++ b/vita3k/gxm/include/gxm/state.h
-@@ -59,7 +59,7 @@
- 
-     Queue<DisplayCallback> display_queue;
+@@ -62,7 +62,7 @@ struct GxmState {
+     std::mutex display_queue_add_mutex;
+     bool display_queue_closed = false;
      SceUID display_queue_thread;
 -    std::thread display_host_thread;
 +    machine::thread display_host_thread;
@@ -1146,56 +1152,74 @@ diff --git a/vita3k/gxm/include/gxm/state.h b/vita3k/gxm/include/gxm/state.h
 diff --git a/vita3k/kernel/include/kernel/state.h b/vita3k/kernel/include/kernel/state.h
 --- a/vita3k/kernel/include/kernel/state.h
 +++ b/vita3k/kernel/include/kernel/state.h
-@@ -35,6 +35,7 @@
- 
+@@ -36,6 +36,7 @@
+ #include <array>
  #include <atomic>
  #include <condition_variable>
 +#include <util/machine.h>
  #include <functional>
  #include <map>
  #include <mutex>
-@@ -171,7 +172,7 @@
+@@ -225,7 +226,7 @@ struct KernelState {
      // kubridge exception handlers (DABT=0, PABT=1, UNDEF=2)
      static constexpr int EXCEPTION_HANDLER_MAX = 3;
      std::atomic<Address> exception_handlers[EXCEPTION_HANDLER_MAX]{};
 -    std::condition_variable thread_deleted_cond;
 +    machine::condition_variable thread_deleted_cond;
  
-     SceUID get_next_uid() {
-         return next_uid++;
+     // The next UID of any kind, memory blocks too, in the Vita's form: positive, odd and with bit 30
+     // set
+diff --git a/vita3k/kernel/include/kernel/sync_primitives.h b/vita3k/kernel/include/kernel/sync_primitives.h
+--- a/vita3k/kernel/include/kernel/sync_primitives.h
++++ b/vita3k/kernel/include/kernel/sync_primitives.h
+@@ -22,6 +22,7 @@
+ #include <kernel/types.h>
+ #include <kernel/waitable.h>
+ #include <util/intrusive_list.h>
++#include <util/machine.h>
+ 
+ #include <condition_variable>
+ #include <expected>
+@@ -212,13 +213,13 @@ private:
+     void unlink(Timer &timer);
+ 
+     std::mutex mutex;
+-    std::condition_variable wake;
++    machine::condition_variable wake;
+     // The armed timers by deadline, borrowed. A delete disarms a timer before its UID goes.
+     IntrusiveList<Timer, MemberLink<&Timer::service_link>> timers;
+     // The next timer of the batch being fired, guarded by the lock
+     decltype(timers)::iterator cursor = timers.end();
+     bool stopping = false;
+-    std::thread thread;
++    machine::thread thread;
+ };
+ 
+ class Semaphore final : public WithUidClass<Semaphore, Waitable, UidClass::semaphore> {
 diff --git a/vita3k/kernel/include/kernel/thread/thread_state.h b/vita3k/kernel/include/kernel/thread/thread_state.h
 --- a/vita3k/kernel/include/kernel/thread/thread_state.h
 +++ b/vita3k/kernel/include/kernel/thread/thread_state.h
-@@ -26,6 +26,7 @@
- 
- #include <concepts>
- #include <condition_variable>
+@@ -29,6 +29,7 @@
+ #include <expected>
+ #include <initializer_list>
+ #include <memory>
 +#include <util/machine.h>
  #include <mutex>
  #include <optional>
  #include <string>
-@@ -68,7 +69,7 @@
-     ThreadStatus status = ThreadStatus::dormant;
+@@ -379,7 +380,7 @@ private:
+     mutable std::mutex thread_mutex;
+     // The one condition variable. The thread's waits, its dormant park and its holds wait on it,
+     // and so do other threads that wait for its status. Every change any of them reads notifies all.
+-    std::condition_variable cv;
++    machine::condition_variable cv;
  
-     std::vector<CallbackPtr> callbacks;
--    std::condition_variable status_cond;
-+    machine::condition_variable status_cond;
-     uint32_t returned_value = 0;
+     // The rest is guarded by mutex, unless it says otherwise
  
-     ThreadState() = delete;
-@@ -147,7 +148,7 @@
-     bool wake_pending = false;
- 
-     // Notified under mutex whenever a condition a wait may be blocked on changes.
--    std::condition_variable wait_cv;
-+    machine::condition_variable wait_cv;
- 
-     struct EndWaitEntry {
-         // Where to write the exit status, or null
 diff --git a/vita3k/kernel/include/kernel/thread/wait.h b/vita3k/kernel/include/kernel/thread/wait.h
 --- a/vita3k/kernel/include/kernel/thread/wait.h
 +++ b/vita3k/kernel/include/kernel/thread/wait.h
-@@ -18,6 +18,7 @@
+@@ -18,10 +18,11 @@
  #pragma once
  
  #include <kernel/types.h>
@@ -1203,14 +1227,12 @@ diff --git a/vita3k/kernel/include/kernel/thread/wait.h b/vita3k/kernel/include/
  
  #include <chrono>
  
-@@ -47,20 +48,20 @@
-     bool exiting = false;
- };
- 
 -using Deadline = std::chrono::steady_clock::time_point;
 +using Deadline = machine::clock::time_point;
  
- // Converts a guest timeout in microseconds into a deadline. A null timeout waits forever.
+ // What a waiting thread is blocked on, as sceKernelGetThreadInfo reports it.
+ struct WaitTarget {
+@@ -66,12 +67,12 @@ constexpr SceUInt32 wait_type(SceUInt32 type, bool callbacks) {
  inline Deadline deadline_from(const SceUInt32 *timeout) {
      if (!timeout)
          return Deadline::max();
@@ -1218,20 +1240,18 @@ diff --git a/vita3k/kernel/include/kernel/thread/wait.h b/vita3k/kernel/include/
 +    return machine::clock::now() + std::chrono::microseconds(*timeout);
  }
  
- // Writes the time left before the deadline back to a guest timeout.
- inline void writeback_timeout(SceUInt32 *timeout, Deadline deadline) {
-     if (!timeout || deadline == Deadline::max())
-         return;
+ // Returns the microseconds left before the deadline, 0 once it passed.
+ inline SceUInt32 time_left_until(Deadline deadline) {
 -    const auto left = std::chrono::duration_cast<std::chrono::microseconds>(deadline - std::chrono::steady_clock::now()).count();
 +    const auto left = std::chrono::duration_cast<std::chrono::microseconds>(deadline - machine::clock::now()).count();
-     *timeout = left > 0 ? static_cast<SceUInt32>(left) : 0;
+     return left > 0 ? static_cast<SceUInt32>(left) : 0;
  }
  
 diff --git a/vita3k/kernel/src/kernel.cpp b/vita3k/kernel/src/kernel.cpp
 --- a/vita3k/kernel/src/kernel.cpp
 +++ b/vita3k/kernel/src/kernel.cpp
-@@ -21,6 +21,10 @@
- 
+@@ -22,6 +22,10 @@
+ #include <cpu/arm.h>
  #include <cpu/common.h>
  #include <kernel/state.h>
 +
@@ -1241,34 +1261,34 @@ diff --git a/vita3k/kernel/src/kernel.cpp b/vita3k/kernel/src/kernel.cpp
  #include <mem/functions.h>
  
  #include <kernel/thread/thread_state.h>
-@@ -57,10 +61,16 @@
+@@ -61,10 +65,16 @@ struct ThreadParams {
      SDL_Semaphore *host_may_destroy_params = nullptr;
  };
  
-+static int run_thread(const ThreadParams params);
++static int run_thread(ThreadParams params);
 +
  static int SDLCALL thread_function(void *data) {
      assert(data != nullptr);
-     const ThreadParams params = *static_cast<const ThreadParams *>(data);
+     ThreadParams params = *static_cast<const ThreadParams *>(data);
      SDL_SignalSemaphore(params.host_may_destroy_params);
-+    return run_thread(params);
++    return run_thread(std::move(params));
 +}
 +
-+static int run_thread(const ThreadParams params) {
-     ThreadStatePtr thread = params.kernel->get_thread(params.thid);
++static int run_thread(ThreadParams params) {
+     ThreadStateRef thread = std::move(params.thread);
  #ifdef TRACY_ENABLE
-     if (!thread->name.empty()) {
-@@ -164,10 +174,16 @@
+     if (thread->name[0] != '\0') {
+@@ -193,10 +203,16 @@ ThreadStateRef KernelState::create_thread(MemState &mem, const char *name, Ptr<c
      params.kernel = this;
-     params.thid = thread->id;
+     params.thread = thread;
  
 +#ifdef CHIMERA
 +    // a machine thread: scheduled from the moment it is made, and holding
 +    // its own copy of the parameters, so there is nothing to hand over
-+    chimera::thread([params] { run_thread(params); }).detach();
++    chimera::thread([params]() mutable { run_thread(std::move(params)); }).detach();
 +#else
      params.host_may_destroy_params = SDL_CreateSemaphore(0);
-     SDL_DetachThread(SDL_CreateThread(&thread_function, thread->name.c_str(), &params));
+     SDL_DetachThread(SDL_CreateThread(&thread_function, thread->name, &params));
      SDL_WaitSemaphore(params.host_may_destroy_params);
      SDL_DestroySemaphore(params.host_may_destroy_params);
 +#endif
@@ -1278,26 +1298,49 @@ diff --git a/vita3k/kernel/src/kernel.cpp b/vita3k/kernel/src/kernel.cpp
 diff --git a/vita3k/kernel/src/sync_primitives.cpp b/vita3k/kernel/src/sync_primitives.cpp
 --- a/vita3k/kernel/src/sync_primitives.cpp
 +++ b/vita3k/kernel/src/sync_primitives.cpp
-@@ -252,9 +252,7 @@
+@@ -76,7 +76,7 @@ SceInt32 Waitable::queue(ThreadState &thread, SceUInt32 type, const WaitRequest
+     if (thread.exiting())
+         return SCE_KERNEL_ERROR_THREAD_STOPPED;
+     // A deadline already gone doesn't queue and leaves no time
+-    if (std::chrono::steady_clock::now() >= deadline) {
++    if (machine::clock::now() >= deadline) {
+         writeback_timeout(timeout, deadline);
+         return SCE_KERNEL_ERROR_WAIT_TIMEOUT;
+     }
+@@ -505,10 +505,9 @@ SceInt32 Event::info(SceKernelEventInfo &info) {
+ // * Timer *
  // *********
  
- inline uint64_t get_current_time() {
++// The machine's clock, in microseconds (upstream: the host's)
+ inline uint64_t timer_clock() {
 -    return std::chrono::duration_cast<std::chrono::microseconds>(
 -        std::chrono::high_resolution_clock::now().time_since_epoch())
 -        .count();
 +    return machine::now_us();
  }
  
- SceUID timer_create(KernelState &kernel, MemState &mem, const char *export_name, const char *name, SceUID thread_id, SceUInt32 attr) {
-@@ -398,7 +396,7 @@
-             Deadline deadline = Deadline::max();
-             if (is_first && timer->next_event != std::numeric_limits<uint64_t>::max()) {
-                 const uint64_t wait_time = timer->next_event > current_time ? timer->next_event - current_time : 0;
--                deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(wait_time);
-+                deadline = machine::clock::now() + std::chrono::microseconds(wait_time);
-             }
+ Timer::Timer(TimerService &timers, SceUInt32 attr, const char *name, SceUID creator)
+@@ -533,7 +532,7 @@ TimerService::~TimerService() {
+ }
  
-             lock.unlock();
+ void TimerService::start() {
+-    thread = std::thread(&TimerService::run, this);
++    thread = machine::thread(&TimerService::run, this);
+ }
+ 
+ void TimerService::stop() {
+diff --git a/vita3k/kernel/src/thread.cpp b/vita3k/kernel/src/thread.cpp
+--- a/vita3k/kernel/src/thread.cpp
++++ b/vita3k/kernel/src/thread.cpp
+@@ -666,7 +666,7 @@ SceInt32 ThreadState::wait(WaitTarget target, Deadline deadline) {
+         return SCE_KERNEL_ERROR_THREAD_STOPPED;
+     // A deadline already gone comes before a pending callback, so the wait still sleeps and its
+     // timeout ends it at once
+-    if ((target.type & SCE_KERNEL_WAITTYPE_CB_BIT) && callback_pending && std::chrono::steady_clock::now() < deadline)
++    if ((target.type & SCE_KERNEL_WAITTYPE_CB_BIT) && callback_pending && machine::clock::now() < deadline)
+         return SCE_KERNEL_ERROR_NOTIFY_CALLBACK;
+     enter_wait(target);
+     return sleep(lock, deadline);
 diff --git a/vita3k/modules/SceAppUtil/SceAppUtil.cpp b/vita3k/modules/SceAppUtil/SceAppUtil.cpp
 --- a/vita3k/modules/SceAppUtil/SceAppUtil.cpp
 +++ b/vita3k/modules/SceAppUtil/SceAppUtil.cpp
@@ -1309,7 +1352,7 @@ diff --git a/vita3k/modules/SceAppUtil/SceAppUtil.cpp b/vita3k/modules/SceAppUti
  
  #include <emuenv/app_util.h>
  
-@@ -309,7 +310,7 @@
+@@ -469,7 +470,7 @@ EXPORT(int, sceAppUtilSaveDataDataSave, SceAppUtilSaveDataFileSlot *slot, SceApp
          SceAppUtilSaveDataSlotParam param{};
          auto *slot_param = slot->slotParam ? slot->slotParam.get(emuenv.mem) : &param;
          SceDateTime modified_time;
@@ -1329,7 +1372,7 @@ diff --git a/vita3k/modules/SceAvPlayer/SceAvPlayer.cpp b/vita3k/modules/SceAvPl
  
  #include <codec/state.h>
  #include <io/functions.h>
-@@ -198,7 +199,7 @@
+@@ -201,7 +202,7 @@ enum SceAvPlayerState {
  
  static inline uint64_t current_time() {
      return std::chrono::duration_cast<std::chrono::microseconds>(
@@ -1341,7 +1384,7 @@ diff --git a/vita3k/modules/SceAvPlayer/SceAvPlayer.cpp b/vita3k/modules/SceAvPl
 diff --git a/vita3k/modules/SceDisplay/SceDisplay.cpp b/vita3k/modules/SceDisplay/SceDisplay.cpp
 --- a/vita3k/modules/SceDisplay/SceDisplay.cpp
 +++ b/vita3k/modules/SceDisplay/SceDisplay.cpp
-@@ -120,8 +120,15 @@
+@@ -105,8 +105,15 @@ EXPORT(int, _sceDisplayGetResolutionInfoInternal) {
  
  EXPORT(SceInt32, _sceDisplaySetFrameBuf, const SceDisplayFrameBuf *pFrameBuf, SceDisplaySetBufSync sync, uint32_t *pFrameBuf_size) {
      TRACY_FUNC(_sceDisplaySetFrameBuf, pFrameBuf, sync, pFrameBuf_size);
@@ -1355,7 +1398,7 @@ diff --git a/vita3k/modules/SceDisplay/SceDisplay.cpp b/vita3k/modules/SceDispla
 +        emuenv.display.next_rendered_frame = {};
          return SCE_DISPLAY_ERROR_OK;
 +    }
-     if (pFrameBuf->size != sizeof(SceDisplayFrameBuf) && pFrameBuf->size != sizeof(SceDisplayFrameBuf2)) {
+     if (pFrameBuf->size != sizeof(SceDisplayFrameBuf) && pFrameBuf->size != sizeof(SceDisplayFrameBufExt)) {
          return RET_ERROR(SCE_DISPLAY_ERROR_INVALID_VALUE);
      }
 diff --git a/vita3k/modules/SceDriverUser/SceMotion.cpp b/vita3k/modules/SceDriverUser/SceMotion.cpp
@@ -1369,7 +1412,7 @@ diff --git a/vita3k/modules/SceDriverUser/SceMotion.cpp b/vita3k/modules/SceDriv
  
  #include <ctrl/state.h>
  #include <motion/functions.h>
-@@ -96,7 +97,7 @@
+@@ -96,7 +97,7 @@ EXPORT(int, sceMotionGetSensorState, SceMotionSensorState *sensorState, int numR
          memset(sensorState, 0, sizeof(*sensorState));
          sensorState->accelerometer.z = -1.0;
  
@@ -1378,7 +1421,7 @@ diff --git a/vita3k/modules/SceDriverUser/SceMotion.cpp b/vita3k/modules/SceDriv
          uint64_t timestamp = std::chrono::duration_cast<std::chrono::microseconds>(ts.time_since_epoch()).count();
          sensorState->timestamp = timestamp;
          sensorState->hostTimestamp = timestamp;
-@@ -144,7 +145,7 @@
+@@ -144,7 +145,7 @@ EXPORT(int, sceMotionGetState, SceMotionState *motionState) {
          // put some default values
          memset(motionState, 0, sizeof(SceMotionState));
  
@@ -1398,7 +1441,7 @@ diff --git a/vita3k/modules/SceDriverUser/SceRtcUser.cpp b/vita3k/modules/SceDri
  #include <module/module.h>
  
  #include <rtc/rtc.h>
-@@ -148,7 +149,7 @@
+@@ -148,7 +149,7 @@ EXPORT(int, sceRtcFormatRFC2822LocalTime, char *pszDateTime, const SceRtcTick *u
              pszDateTime += snprintf(pszDateTime, end - pszDateTime, "+%02d%02d", abs(tz_hour_diff), abs(tz_minute_diff));
          }
      } else { // format current time
@@ -1410,16 +1453,16 @@ diff --git a/vita3k/modules/SceDriverUser/SceRtcUser.cpp b/vita3k/modules/SceDri
 diff --git a/vita3k/modules/SceGxm/SceGxm.cpp b/vita3k/modules/SceGxm/SceGxm.cpp
 --- a/vita3k/modules/SceGxm/SceGxm.cpp
 +++ b/vita3k/modules/SceGxm/SceGxm.cpp
-@@ -2894,7 +2894,7 @@
- 
+@@ -3050,7 +3050,7 @@ EXPORT(int, sceGxmInitialize, const SceGxmInitializeParams *params) {
      // Reset the queue in case sceGxmTerminate was called earlier
      emuenv.gxm.display_queue.reset();
+     emuenv.gxm.display_queue_closed = false;
 -    emuenv.gxm.display_host_thread = std::thread(display_entry_thread, std::ref(emuenv));
 +    emuenv.gxm.display_host_thread = machine::thread(display_entry_thread, std::ref(emuenv));
      emuenv.gxm.notification_region = Ptr<uint32_t>(alloc(emuenv.mem, MiB(1), "SceGxmNotificationRegion"));
      memset(emuenv.gxm.notification_region.get(emuenv.mem), 0, MiB(1));
      return 0;
-@@ -4695,7 +4695,7 @@
+@@ -4875,7 +4875,7 @@ EXPORT(int, sceGxmShaderPatcherForceUnregisterProgram, SceGxmShaderPatcher *shad
              if (it->first.vertex_program.program == rp->program) {
                  SceGxmVertexProgram *vertex_program = it->second.get(emuenv.mem);
                  while (vertex_program->compile_threads_on.load(std::memory_order_acquire) > 0)
@@ -1428,8 +1471,8 @@ diff --git a/vita3k/modules/SceGxm/SceGxm.cpp b/vita3k/modules/SceGxm/SceGxm.cpp
  
                  free_callbacked(emuenv, thread_id, shaderPatcher, it->second.address());
                  it = shaderPatcher->vertex_program_cache.erase(it);
-@@ -4708,7 +4708,7 @@
-             if (it->first.fragment_program.program == rp->program) {
+@@ -4888,7 +4888,7 @@ EXPORT(int, sceGxmShaderPatcherForceUnregisterProgram, SceGxmShaderPatcher *shad
+             if (it->first.program == rp->program) {
                  SceGxmFragmentProgram *frag_program = it->second.get(emuenv.mem);
                  while (frag_program->compile_threads_on.load(std::memory_order_acquire) > 0)
 -                    std::this_thread::yield();
@@ -1437,7 +1480,7 @@ diff --git a/vita3k/modules/SceGxm/SceGxm.cpp b/vita3k/modules/SceGxm/SceGxm.cpp
  
                  free_callbacked(emuenv, thread_id, shaderPatcher, it->second.address());
                  it = shaderPatcher->fragment_program_cache.erase(it);
-@@ -4807,7 +4807,7 @@
+@@ -4986,7 +4986,7 @@ EXPORT(int, sceGxmShaderPatcherReleaseFragmentProgram, SceGxmShaderPatcher *shad
      --fp->reference_count;
      if (fp->reference_count == 0) {
          while (fp->compile_threads_on.load(std::memory_order_acquire) > 0)
@@ -1446,7 +1489,7 @@ diff --git a/vita3k/modules/SceGxm/SceGxm.cpp b/vita3k/modules/SceGxm/SceGxm.cpp
  
          for (FragmentProgramCache::const_iterator it = shaderPatcher->fragment_program_cache.begin(); it != shaderPatcher->fragment_program_cache.end(); ++it) {
              if (it->second == fragmentProgram) {
-@@ -4830,7 +4830,7 @@
+@@ -5009,7 +5009,7 @@ EXPORT(int, sceGxmShaderPatcherReleaseVertexProgram, SceGxmShaderPatcher *shader
      --vp->reference_count;
      if (vp->reference_count == 0) {
          while (vp->compile_threads_on.load(std::memory_order_acquire) > 0)
@@ -1466,7 +1509,7 @@ diff --git a/vita3k/modules/SceKernelThreadMgr/SceThreadmgr.cpp b/vita3k/modules
  #include <modules/module_parent.h>
  
  #include <kernel/callback.h>
-@@ -33,9 +34,7 @@
+@@ -34,9 +35,7 @@
  TRACY_MODULE_NAME(SceThreadmgr);
  
  inline static uint64_t get_current_time() {
@@ -1476,25 +1519,25 @@ diff --git a/vita3k/modules/SceKernelThreadMgr/SceThreadmgr.cpp b/vita3k/modules
 +    return machine::now_us();
  }
  
- EXPORT(int, __sceKernelCreateLwMutex, Ptr<SceKernelLwMutexWork> workarea, const char *name, unsigned int attr, Ptr<SceKernelCreateLwMutex_opt> opt) {
-@@ -1041,14 +1040,14 @@
-         return SCE_KERNEL_ERROR_INVALID_ARGUMENT;
- 
-     const ThreadStatePtr thread = kernel.get_thread(thread_id);
+ // Copies the start of full to info, as many bytes as the size the game set in info asks for, with
+@@ -1614,7 +1613,7 @@ static int delay_thread(KernelState &kernel, SceUID thread_id, SceUInt delay_us)
+     // Shorter delays last 200 microseconds
+     delay_us = std::max(delay_us, 200u);
+     const ThreadStateRef thread = kernel.get_thread(thread_id);
 -    const Deadline deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(delay_us);
 +    const Deadline deadline = machine::clock::now() + std::chrono::microseconds(delay_us);
-     return guest_result(thread->delay_until(deadline));
+     return thread->delay_until(deadline, false);
  }
  
- static int delay_thread_cb(EmuEnvState &emuenv, SceUID thread_id, SceUInt delay_us) {
--    auto start = std::chrono::high_resolution_clock::now(); // Meseaure the time taken to process callbacks
-+    auto start = machine::clock::now(); // Meseaure the time taken to process callbacks
-     process_callbacks(emuenv.kernel, thread_id);
--    auto end = std::chrono::high_resolution_clock::now();
-+    auto end = machine::clock::now();
-     auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
+@@ -1625,7 +1624,7 @@ static int delay_thread_cb(KernelState &kernel, SceUID thread_id, SceUInt delay_
  
-     if (delay_us > elapsed.count()) // If we spent less time than requested processing callbacks, sleep the remaining time
+     delay_us = std::max(delay_us, 200u);
+     // Time spent in callbacks counts toward the delay
+-    const Deadline deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(delay_us);
++    const Deadline deadline = machine::clock::now() + std::chrono::microseconds(delay_us);
+     const ThreadStateRef thread = kernel.get_thread(thread_id);
+     return thread->delay_until(deadline, true);
+ }
 diff --git a/vita3k/modules/SceLibKernel/SceLibKernel.cpp b/vita3k/modules/SceLibKernel/SceLibKernel.cpp
 --- a/vita3k/modules/SceLibKernel/SceLibKernel.cpp
 +++ b/vita3k/modules/SceLibKernel/SceLibKernel.cpp
@@ -1506,18 +1549,18 @@ diff --git a/vita3k/modules/SceLibKernel/SceLibKernel.cpp b/vita3k/modules/SceLi
  #include <modules/module_parent.h>
  #include <v3kprintf.h>
  
-@@ -56,9 +57,7 @@
- TRACY_MODULE_NAME(SceLibKernel);
+@@ -61,6 +62,10 @@ TRACY_MODULE_NAME(SceLibKernel);
+ // so the callbacks it runs start below them.
+ constexpr size_t FORWARD_FRAME_SIZE = 8;
  
- inline static uint64_t get_current_time() {
--    return std::chrono::duration_cast<std::chrono::microseconds>(
--        std::chrono::high_resolution_clock::now().time_since_epoch())
--        .count();
++inline static uint64_t get_current_time() {
 +    return machine::now_us();
- }
- 
++}
++
  VAR_EXPORT(__sce_libcparam) {
-@@ -629,7 +628,7 @@
+     // This variable almost newer used. So I return something that looks good, but not exacly correct.
+     return (emuenv.kernel.process_param ? emuenv.kernel.process_param.get(emuenv.mem)->sce_libc_param.address() : 0);
+@@ -611,7 +616,7 @@ EXPORT(SceUID, sceIoOpen, const char *file, const int flags, const SceMode mode)
      }
  
      if (emuenv.cfg.current_config.file_loading_delay > 0)
@@ -1529,7 +1572,7 @@ diff --git a/vita3k/modules/SceLibKernel/SceLibKernel.cpp b/vita3k/modules/SceLi
 diff --git a/vita3k/modules/SceLibKernel/SceLibRng.cpp b/vita3k/modules/SceLibKernel/SceLibRng.cpp
 --- a/vita3k/modules/SceLibKernel/SceLibRng.cpp
 +++ b/vita3k/modules/SceLibKernel/SceLibRng.cpp
-@@ -32,8 +32,14 @@
+@@ -32,8 +32,14 @@ EXPORT(int, sceKernelGetRandomNumber, uint64_t *output, unsigned int size) {
          return RET_ERROR(SCE_RNG_ERROR_INVALID_ARGUMENT);
      }
  
@@ -1555,7 +1598,7 @@ diff --git a/vita3k/modules/SceProcessmgr/SceProcessmgr.cpp b/vita3k/modules/Sce
  
  #include <io/functions.h>
  #include <kernel/state.h>
-@@ -193,7 +194,7 @@
+@@ -193,7 +194,7 @@ EXPORT(int, sceKernelLibcGettimeofday, VitaTimeval *timeAddr, VitaTimezone *tzAd
          timeAddr->tv_usec = ticks % VITA_CLOCKS_PER_SEC;
      }
      if (tzAddr != nullptr) {
@@ -1575,7 +1618,7 @@ diff --git a/vita3k/modules/SceRtc/SceRtc.cpp b/vita3k/modules/SceRtc/SceRtc.cpp
  
  #include <kernel/state.h>
  #include <rtc/rtc.h>
-@@ -33,7 +34,7 @@
+@@ -33,7 +34,7 @@ EXPORT(int, _sceRtcConvertLocalTimeToUtc, const SceRtcTick *pLocalTime, SceRtcTi
      if (pUtc == nullptr || pLocalTime == nullptr) {
          return RET_ERROR(SCE_RTC_ERROR_INVALID_POINTER);
      }
@@ -1584,7 +1627,7 @@ diff --git a/vita3k/modules/SceRtc/SceRtc.cpp b/vita3k/modules/SceRtc/SceRtc.cpp
  
      tm local_tm = {};
      tm gmt_tm = {};
-@@ -54,7 +55,7 @@
+@@ -54,7 +55,7 @@ EXPORT(int, _sceRtcConvertUtcToLocalTime, const SceRtcTick *pUtc, SceRtcTick *pL
          return RET_ERROR(SCE_RTC_ERROR_INVALID_POINTER);
      }
  
@@ -1593,7 +1636,7 @@ diff --git a/vita3k/modules/SceRtc/SceRtc.cpp b/vita3k/modules/SceRtc/SceRtc.cpp
  
      tm local_tm = {};
      tm gmt_tm = {};
-@@ -111,7 +112,7 @@
+@@ -111,7 +112,7 @@ EXPORT(int, _sceRtcGetCurrentClockLocalTime, SceDateTime *datePtr) {
          return RET_ERROR(SCE_RTC_ERROR_INVALID_POINTER);
      }
  
@@ -1605,7 +1648,7 @@ diff --git a/vita3k/modules/SceRtc/SceRtc.cpp b/vita3k/modules/SceRtc/SceRtc.cpp
 diff --git a/vita3k/modules/SceSblSsMgr/SceSblRng.cpp b/vita3k/modules/SceSblSsMgr/SceSblRng.cpp
 --- a/vita3k/modules/SceSblSsMgr/SceSblRng.cpp
 +++ b/vita3k/modules/SceSblSsMgr/SceSblRng.cpp
-@@ -32,8 +32,14 @@
+@@ -32,8 +32,14 @@ EXPORT(int, _sceKernelGetRandomNumber, uint64_t *output, unsigned int size) {
          return RET_ERROR(SCE_RNG_ERROR_INVALID_ARGUMENT);
      }
  
@@ -1631,7 +1674,7 @@ diff --git a/vita3k/motion/src/motion.cpp b/vita3k/motion/src/motion.cpp
  #include <motion/functions.h>
  #include <motion/state.h>
  
-@@ -241,7 +242,7 @@
+@@ -241,7 +242,7 @@ static void handle_motion_event(EmuEnvState &emuenv, int32_t sensor_type, const
  
      const uint64_t sensor_timestamp = (sensor.sensor_timestamp > 0)
          ? to_microseconds(sensor.sensor_timestamp) // convert ns -> us
@@ -1651,7 +1694,7 @@ diff --git a/vita3k/ngs/include/ngs/scheduler.h b/vita3k/ngs/include/ngs/schedul
  #include <queue>
  #include <vector>
  
-@@ -61,7 +62,7 @@
+@@ -61,7 +62,7 @@ struct VoiceScheduler {
      std::queue<OperationPending> operations_pending;
  
      std::recursive_mutex mutex;
@@ -1671,7 +1714,7 @@ diff --git a/vita3k/np/src/trophy/context.cpp b/vita3k/np/src/trophy/context.cpp
  #include <io/functions.h>
  #include <io/state.h>
  #include <np/functions.h>
-@@ -256,7 +257,7 @@
+@@ -256,7 +257,7 @@ bool Context::unlock_trophy(std::int32_t id, np::NpTrophyError *err, const bool
          *err = np::NpTrophyError::TROPHY_ERROR_NONE;
      }
  
@@ -1691,7 +1734,7 @@ diff --git a/vita3k/overlay/include/overlay/display_manager.h b/vita3k/overlay/i
  
  #include <algorithm>
  #include <condition_variable>
-@@ -70,13 +71,13 @@
+@@ -71,13 +72,13 @@ private:
      set_intercept_callback_t m_set_intercepted;
      poll_touch_callback_t m_poll_touch;
  
@@ -1718,7 +1761,7 @@ diff --git a/vita3k/overlay/include/overlay/overlay.h b/vita3k/overlay/include/o
  
  #include <atomic>
  #include <chrono>
-@@ -101,7 +102,7 @@
+@@ -101,7 +102,7 @@ struct overlay {
      virtual void set_render_viewport(uint16_t /*width*/, uint16_t /*height*/) {}
  
  private:
@@ -1738,7 +1781,7 @@ diff --git a/vita3k/overlay/include/overlay/shader_compile_notice.h b/vita3k/ove
  #include <overlay/overlay.h>
  
  #include <chrono>
-@@ -37,7 +38,7 @@
+@@ -37,7 +38,7 @@ private:
      label m_label;
      rounded_rect m_background;
      uint32_t m_compiled_count = 0;
@@ -1758,7 +1801,7 @@ diff --git a/vita3k/overlay/src/animation.cpp b/vita3k/overlay/src/animation.cpp
  #include <overlay/compiled_resource.h>
  
  #include <cmath>
-@@ -28,7 +29,7 @@
+@@ -28,7 +29,7 @@ namespace overlay {
  uint64_t animation_base::get_timestamp_us() {
      return static_cast<uint64_t>(
          std::chrono::duration_cast<std::chrono::microseconds>(
@@ -1778,7 +1821,7 @@ diff --git a/vita3k/overlay/src/common_dialog.cpp b/vita3k/overlay/src/common_di
  #include <overlay/common_dialog.h>
  
  #include <dialog/state.h>
-@@ -1450,7 +1451,7 @@
+@@ -1450,7 +1451,7 @@ compiled_resource common_dialog_overlay::compile_ime_dialog() {
          const int16_t cursor_y = static_cast<int16_t>(field_top + k_ime_cursor_vpad);
  
          const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1798,7 +1841,7 @@ diff --git a/vita3k/overlay/src/compiled_resource.cpp b/vita3k/overlay/src/compi
  
  namespace overlay {
  
-@@ -63,7 +64,7 @@
+@@ -63,7 +64,7 @@ void compiled_resource::command_config::set_font(font *ref) {
  }
  
  float compiled_resource::command_config::get_sinus_value() const {
@@ -1818,7 +1861,7 @@ diff --git a/vita3k/overlay/src/display_manager.cpp b/vita3k/overlay/src/display
  
  #include <algorithm>
  #include <cassert>
-@@ -201,7 +202,7 @@
+@@ -199,7 +200,7 @@ void display_manager::attach_thread_input(
          // Lazily start the input thread on first attach.
          if (!m_input_thread.joinable()) {
              m_input_thread_abort.store(false);
@@ -1838,7 +1881,7 @@ diff --git a/vita3k/overlay/src/element.cpp b/vita3k/overlay/src/element.cpp
  
  #include <chrono>
  #include <cmath>
-@@ -75,7 +76,7 @@
+@@ -75,7 +76,7 @@ std::u32string utf8_to_u32string(std::string_view utf8) {
  void overlay_element::set_sinus_offset(float sinus_modifier) {
      if (sinus_modifier >= 0) {
          static constexpr float PI = 3.14159265f;
@@ -1858,7 +1901,7 @@ diff --git a/vita3k/overlay/src/overlay.cpp b/vita3k/overlay/src/overlay.cpp
  
  #include <array>
  #include <chrono>
-@@ -30,7 +31,7 @@
+@@ -30,7 +31,7 @@ void overlay::refresh() {
      if (!visible.load(std::memory_order_relaxed))
          return;
  
@@ -1867,7 +1910,7 @@ diff --git a/vita3k/overlay/src/overlay.cpp b/vita3k/overlay/src/overlay.cpp
      const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(now - last_refresh_time).count();
      if (elapsed < static_cast<int64_t>(min_refresh_duration_us))
          return;
-@@ -52,7 +53,7 @@
+@@ -52,7 +53,7 @@ int32_t user_interface::run_input_loop(overlay_input_handler *input, std::functi
      std::array<bool, static_cast<uint32_t>(pad_button::pad_button_max_enum)> last_button_state;
      last_button_state.fill(true);
  
@@ -1876,7 +1919,7 @@ diff --git a/vita3k/overlay/src/overlay.cpp b/vita3k/overlay/src/overlay.cpp
      auto initial_timestamp = timestamp;
      pad_button last_auto_repeat_button = pad_button::pad_button_max_enum;
  
-@@ -69,12 +70,12 @@
+@@ -71,12 +72,12 @@ int32_t user_interface::run_input_loop(overlay_input_handler *input, std::functi
  
              if (!last_state) {
                  // New press — reset auto-repeat
@@ -1891,16 +1934,7 @@ diff --git a/vita3k/overlay/src/overlay.cpp b/vita3k/overlay/src/overlay.cpp
                  const auto ms_since_initial = std::chrono::duration_cast<std::chrono::milliseconds>(now - initial_timestamp).count();
                  const auto ms_since_last = std::chrono::duration_cast<std::chrono::milliseconds>(now - timestamp).count();
  
-@@ -120,7 +121,7 @@
-         if (input) {
-             // When emulation is paused, skip all input polling and dispatch
-             if (input->is_paused && input->is_paused() && !m_allow_input_on_pause) {
--                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-+                machine::sleep_for(std::chrono::milliseconds(1));
-                 continue;
-             }
- 
-@@ -138,7 +139,7 @@
+@@ -134,7 +135,7 @@ int32_t user_interface::run_input_loop(overlay_input_handler *input, std::functi
  
          refresh();
  
@@ -1920,7 +1954,7 @@ diff --git a/vita3k/overlay/src/shader_compile_notice.cpp b/vita3k/overlay/src/s
  #include <overlay/types.h>
  
  #include <fmt/format.h>
-@@ -24,7 +25,7 @@
+@@ -24,7 +25,7 @@ namespace overlay {
  
  shader_compile_notice::shader_compile_notice() {
      visible = true;
@@ -1929,7 +1963,7 @@ diff --git a/vita3k/overlay/src/shader_compile_notice.cpp b/vita3k/overlay/src/s
  
      m_background.back_color = { 0.f, 0.f, 0.f, 0.65f };
      m_background.border_radius = 4;
-@@ -37,7 +38,7 @@
+@@ -37,7 +38,7 @@ shader_compile_notice::shader_compile_notice() {
  
  void shader_compile_notice::update_count(uint32_t total_compiled, bool is_vulkan) {
      m_compiled_count = total_compiled;
@@ -1938,7 +1972,7 @@ diff --git a/vita3k/overlay/src/shader_compile_notice.cpp b/vita3k/overlay/src/s
      visible = true;
  
      const char *kind = is_vulkan ? "pipeline" : "shader";
-@@ -60,7 +61,7 @@
+@@ -60,7 +61,7 @@ void shader_compile_notice::update_count(uint32_t total_compiled, bool is_vulkan
  }
  
  bool shader_compile_notice::should_hide() const {
@@ -1958,7 +1992,7 @@ diff --git a/vita3k/renderer/include/renderer/gxm_types.h b/vita3k/renderer/incl
  #include <memory>
  #include <mutex>
  
-@@ -182,7 +183,7 @@
+@@ -182,7 +183,7 @@ struct SceGxmSyncObject {
      bool being_deleted = false;
  
      std::mutex lock;
@@ -1977,8 +2011,8 @@ diff --git a/vita3k/renderer/include/renderer/state.h b/vita3k/renderer/include/
 +#include <util/machine.h>
  #include <functional>
  #include <mutex>
- #include <string>
-@@ -103,10 +104,10 @@
+ #include <optional>
+@@ -109,10 +110,10 @@ struct State {
  
      GXPPtrMap gxp_ptr_map;
      Queue<CommandList> command_buffer_queue;
@@ -1991,7 +2025,7 @@ diff --git a/vita3k/renderer/include/renderer/state.h b/vita3k/renderer/include/
      std::mutex notification_mutex;
  
      std::vector<ShadersHash> shaders_cache_hashs;
-@@ -123,7 +124,7 @@
+@@ -129,7 +130,7 @@ struct State {
      std::atomic<bool> async_flip_requested{ false };
      std::atomic<int> pending_vsync{ -1 };
  
@@ -2000,7 +2034,7 @@ diff --git a/vita3k/renderer/include/renderer/state.h b/vita3k/renderer/include/
      std::atomic<bool> render_abort{ false };
  
      std::vector<ShadersHash> precompile_queue;
-@@ -146,7 +147,7 @@
+@@ -152,7 +153,7 @@ struct State {
      bool show_compile_shaders = true;
  
      uint32_t m_shaders_compiled_count = 0;
@@ -2008,11 +2042,11 @@ diff --git a/vita3k/renderer/include/renderer/state.h b/vita3k/renderer/include/
 +    machine::clock::time_point m_shaders_compiled_time{};
  
      std::atomic<bool> paused{ false };
- 
+     std::optional<std::reference_wrapper<app::AppSessionController>> app_session_controller;
 diff --git a/vita3k/renderer/src/batch.cpp b/vita3k/renderer/src/batch.cpp
 --- a/vita3k/renderer/src/batch.cpp
 +++ b/vita3k/renderer/src/batch.cpp
-@@ -30,6 +30,8 @@
+@@ -33,6 +33,8 @@
  #include <overlay/shader_precompile_progress.h>
  #include <util/log.h>
  
@@ -2021,8 +2055,8 @@ diff --git a/vita3k/renderer/src/batch.cpp b/vita3k/renderer/src/batch.cpp
  #include <memory>
  #include <thread>
  
-@@ -75,6 +77,15 @@
-     return renderer::wishlist(sync, timestamp, 500);
+@@ -94,6 +96,15 @@ static bool can_run_before_readbacks(CommandOpcode opcode) {
+     }
  }
  
 +#ifdef CHIMERA
@@ -2035,27 +2069,27 @@ diff --git a/vita3k/renderer/src/batch.cpp b/vita3k/renderer/src/batch.cpp
 +#endif
 +
  static void process_batch(renderer::State &state, const FeatureState &features, MemState &mem, Config &config, CommandList &command_list) {
-     using CommandHandlerFunc = decltype(cmd_handle_set_context);
- 
-@@ -132,7 +143,7 @@
+ #ifdef TRACY_ENABLE
+     TRACY_FUNC_COMMANDS(process_batch);
+@@ -172,7 +183,7 @@ static void process_batch(renderer::State &state, const FeatureState &features,
  }
  
- void process_batches(renderer::State &state, const FeatureState &features, MemState &mem, Config &config, int64_t max_wait_ms) {
+ static size_t process_batches_until_display(renderer::State &state, const FeatureState &features, MemState &mem, Config &config, int64_t max_wait_ms) {
 -    auto max_time = duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() + max_wait_ms;
 +    auto max_time = duration_cast<std::chrono::milliseconds>(machine::clock::now().time_since_epoch()).count() + max_wait_ms;
+     size_t batches_processed = 0;
  
      while (!state.should_display) {
-         if (state.render_abort.load(std::memory_order_relaxed))
-@@ -164,7 +175,7 @@
+@@ -213,7 +224,7 @@ static size_t process_batches_until_display(renderer::State &state, const Featur
                  if (state.async_flip_requested.load(std::memory_order_relaxed))
-                     return;
+                     return batches_processed;
  
 -                auto curr_time = duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 +                auto curr_time = duration_cast<std::chrono::milliseconds>(machine::clock::now().time_since_epoch()).count();
                  if (curr_time >= max_time)
                      // display a frame even though the game is not diplaying anything
-                     return;
-@@ -245,6 +256,59 @@
+                     return batches_processed;
+@@ -312,6 +323,59 @@ static void render_loop(renderer::State &state, DisplayState &display, GxmState
              state.swap_window();
          }
      }
@@ -2112,10 +2146,10 @@ diff --git a/vita3k/renderer/src/batch.cpp b/vita3k/renderer/src/batch.cpp
 +        state.async_flip_requested.store(false, std::memory_order_relaxed);
 +    }
 +#else
-     while (!state.render_abort.load(std::memory_order_relaxed)) {
+ 
  #ifdef TRACY_ENABLE
-         ZoneScopedN("Game rendering");
-@@ -280,12 +344,14 @@
+     uint64_t last_vblank_count = display.vblank_count.load(std::memory_order_relaxed);
+@@ -402,12 +466,14 @@ static void render_loop(renderer::State &state, DisplayState &display, GxmState
  #endif
      }
  
@@ -2134,7 +2168,7 @@ diff --git a/vita3k/renderer/src/batch.cpp b/vita3k/renderer/src/batch.cpp
 diff --git a/vita3k/renderer/src/gl/overlay_renderer.cpp b/vita3k/renderer/src/gl/overlay_renderer.cpp
 --- a/vita3k/renderer/src/gl/overlay_renderer.cpp
 +++ b/vita3k/renderer/src/gl/overlay_renderer.cpp
-@@ -458,7 +458,7 @@
+@@ -460,7 +460,7 @@ void OverlayRenderer::render(const overlay::display_manager &manager,
  
      const auto timestamp_us = static_cast<uint64_t>(
          std::chrono::duration_cast<std::chrono::microseconds>(
@@ -2154,7 +2188,7 @@ diff --git a/vita3k/renderer/src/gl/surface_cache.cpp b/vita3k/renderer/src/gl/s
  #include <renderer/gl/functions.h>
  #include <renderer/gl/surface_cache.h>
  #include <renderer/gl/types.h>
-@@ -301,7 +302,7 @@
+@@ -413,7 +414,7 @@ GLuint GLSurfaceCache::retrieve_color_surface_texture_handle(const State &state,
  
                  if ((start_sourced_line != 0) || (start_x != 0) || (info.width != width) || (info.height != height) || (info.format != base_format)) {
                      std::uint64_t current_time = std::chrono::duration_cast<std::chrono::seconds>(
@@ -2166,7 +2200,7 @@ diff --git a/vita3k/renderer/src/gl/surface_cache.cpp b/vita3k/renderer/src/gl/s
 diff --git a/vita3k/renderer/src/renderer.cpp b/vita3k/renderer/src/renderer.cpp
 --- a/vita3k/renderer/src/renderer.cpp
 +++ b/vita3k/renderer/src/renderer.cpp
-@@ -40,7 +40,7 @@
+@@ -56,7 +56,7 @@ void State::update_overlays() {
          return;
  
      if (show_compile_shaders) {
@@ -2214,7 +2248,7 @@ diff --git a/vita3k/threads/include/threads/queue.h b/vita3k/threads/include/thr
  #include <memory>
  #include <mutex>
  #include <queue>
-@@ -53,6 +54,17 @@
+@@ -53,6 +54,17 @@ public:
          return std::make_unique<T>(item);
      }
  
@@ -2232,7 +2266,7 @@ diff --git a/vita3k/threads/include/threads/queue.h b/vita3k/threads/include/thr
      std::unique_ptr<T> pop(const int ms = 0) {
          T item{ T() };
          {
-@@ -129,8 +141,8 @@
+@@ -146,8 +158,8 @@ public:
      }
  
  private:
@@ -2254,7 +2288,7 @@ diff --git a/vita3k/touch/src/touch.cpp b/vita3k/touch/src/touch.cpp
  #include <dialog/state.h>
  #include <display/functions.h>
  #include <display/state.h>
-@@ -91,7 +92,7 @@
+@@ -132,7 +133,7 @@ static SceTouchData recover_touchpad_events(const EmuEnvState &emuenv) {
  
  void touch_vsync_update(EmuEnvState &emuenv) {
      auto &touch = emuenv.touch;
@@ -2266,9 +2300,9 @@ diff --git a/vita3k/touch/src/touch.cpp b/vita3k/touch/src/touch.cpp
 diff --git a/vita3k/util/CMakeLists.txt b/vita3k/util/CMakeLists.txt
 --- a/vita3k/util/CMakeLists.txt
 +++ b/vita3k/util/CMakeLists.txt
-@@ -19,6 +19,9 @@
+@@ -19,6 +19,9 @@ add_library(
  target_include_directories(util PUBLIC include)
- target_link_libraries(util PUBLIC ${Boost_LIBRARIES} fmt spdlog http mem)
+ target_link_libraries(util PUBLIC fmt spdlog http mem)
  target_link_libraries(util PRIVATE libcurl crypto SDL3::SDL3)
 +if(CHIMERA_HEADLESS)
 +	target_link_libraries(util PUBLIC chimera)
@@ -2383,7 +2417,7 @@ diff --git a/vita3k/util/include/util/pool.h b/vita3k/util/include/util/pool.h
  #include <functional>
  #include <map>
  #include <mutex>
-@@ -60,7 +61,7 @@
+@@ -60,7 +61,7 @@ private:
      }
  
      std::mutex mutex;

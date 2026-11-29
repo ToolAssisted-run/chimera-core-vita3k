@@ -1,7 +1,7 @@
 diff --git a/vita3k/renderer/src/batch.cpp b/vita3k/renderer/src/batch.cpp
 --- a/vita3k/renderer/src/batch.cpp
 +++ b/vita3k/renderer/src/batch.cpp
-@@ -294,8 +294,18 @@
+@@ -361,8 +361,18 @@ static void render_loop(renderer::State &state, DisplayState &display, GxmState
              break;
  
          const uint64_t vblank = display.vblank_count.load();

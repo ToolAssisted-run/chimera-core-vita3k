@@ -1,7 +1,7 @@
 # Vita3K core: plan and design log
 
 The PS Vita as a Chimera core (chimera#154): Vita3K, GPL-2.0-or-later,
-pinned at a366df6 (2026-10-02), patched into a machine that runs a frame at a
+pinned at c7a3caf5 (2026-11-29; a366df6 of 2026-10-02 until then), patched into a machine that runs a frame at a
 time inside miniBox.
 
 ## Why it fits, and what it costs (feasibility, 2026-10-03)
@@ -940,3 +940,100 @@ delete one it had just made (Dolphin's vertex arrays drew a grey screen
 black). Nothing in this core's own code changed: its build generates the
 wrappers from miniBox, so this note is the commit that rebuilds it. A test
 runner's host half answers the new opcode with nothing (miniBox b7bc1a2).
+
+## Vita3K moved to c7a3caf5 (user-decided, 2026-11-28, Chimera issue 662)
+
+The core built Vita3K a366df6 (2026-10-02). A report of Gravity Rush drawing
+wrongly could not be compared with standalone Vita3K of that version (no build
+of it is kept), so the owner chose to move the core to current Vita3K first.
+c7a3caf5 (2026-11-29) is 352 commits later. The 16 patches were rebased onto
+it as commits and written back.
+
+Upstream had rewritten what three of them hook into: the thread lifecycle and
+the waits (a thread is now a reference, waits go through one condition
+variable per thread), the timers (now one timer service thread) and the
+vblank loop. Patch 0002 was ported onto the new code rather than merged:
+upstream's new condition variables, threads, deadlines and timer clock are the
+machine's (util/machine.h), and a delay's deadline too. New upstream code that
+would have made a run depend on the host, each now held under CHIMERA:
+
+- the vblank rate now follows the settings and the host screen's refresh
+  rate: under Chimera it is the console's 60 Hz, each vblank at k/60 s of
+  machine time as before (display.cpp);
+- OpenGL surface readbacks became asynchronous, finishing when the card is
+  done and only then signalling the GPU's notifications to the game: under
+  Chimera each finishes as it is queued (patch 0005), so the machine's memory
+  and the notifications are the same at every frame on every computer, and a
+  state never misses a readback still pending;
+- the new cheat engine peeks at the pad every vblank: the peek no longer marks
+  the frame's input as read (patch 0006), or no frame would ever be a lag frame;
+- the touch panel and the motion sensor are sampled in a new place in the
+  vblank: under Chimera the core samples them as each frame starts, as before.
+
+The rebuild after a state load covers upstream's new objects: the GL readback
+buffers and downscale targets (patch 0005), and the Vulkan render target's
+mask image and framebuffer (0013). Upstream's render target constructor now
+doubles the depth buffer for 4x multisampling; that stays in the part made
+once, so a rebuild does not double it again. Upstream's ring buffers now grow;
+the core's smaller first sizes are kept.
+
+Other changes the new version needed:
+
+- cheat codes (upstream's new cheat engine, on by default) are turned off by
+  the driver: they rewrite the game's memory from a file beside the emulator,
+  so a movie would play differently wherever such a file is;
+- Vulkan's visibility queries now live in pools made per scene and freed once
+  the results are read: after a state load the core forgets the scene's
+  queries, the pools and the reduction pipeline (made again when next
+  needed), not each buffer's pool as before (0013); a ring buffer's destroy
+  resets its new head, tail and base and frees the buffers a grow retired;
+- `vector_utils.h` used `std::vector::append_range` and `assign_range`,
+  which libstdc++ 14 does not have (GCC 15 does): written as `insert` and
+  `assign` (0003). `std::ranges::to` is in libstdc++ 14, so GCC 14 stays
+  the compiler;
+- upstream dropped the CppCommon library: no longer linked; the new `cheat`
+  library is;
+- Boost now keeps its engine's `build.sh` without the executable bit:
+  build-deps.sh sets it on its copy before bootstrapping;
+- musl's `<limits.h>` defines `PAGE_SIZE`, and psvpfstools' new
+  `PfsSaveData.cpp` names a constant so: that library's guest build reads
+  `waterbox/guest/no-page-size.h` first, which drops the macro.
+- upstream's zip install now clears a game's folder before unpacking it
+  (`std::filesystem::remove_all`), and libstdc++ removes each file with
+  `remove()`. musl's `remove()` makes the unlink system call itself instead
+  of calling `unlink()`, so the sandbox refused it and every game died while
+  starting: the machine's filesystem (driver/memfs.cpp) now has its own
+  `remove()`;
+- Vulkan's rings now remember each submission's fence until it signals
+  (`pending_submissions`): a state loaded in another process kept fences of
+  the old device, the bridge refused the wait and the device was lost (Fruit
+  Ninja under Vulkan). The list is cleared with the rest of the context after
+  a load (0013).
+
+Two tests had to change with upstream, not with the port:
+
+- Vita3K now makes a delay shorter than 200 us last 200 us, as the Vita does
+  (upstream f0e72e3c). HleTest slept 100 us and so woke 102 us "late"; it
+  sleeps 300 us now.
+- The two tests that turn surface sync off (OpenGL, and Vulkan's write of
+  every scene to memory) and expect a state load to lose a picture used
+  ThreadTest. ThreadTest draws every frame anew, and Vita3K now shows each
+  frame's picture in the frame it is drawn, so none of its pictures lives
+  across a load: measured with a state saved at frame 150 and loaded in a new
+  process, without surface sync the old core lost 1 of the next 10 pictures
+  and the new one 0. A new test app, StillTest, draws one picture and only
+  waits for vblanks after it. With a load before every frame its picture
+  stays in 10 of 10 frames with surface sync and is lost in 10 of 10 without,
+  on both renderers.
+
+Left as they were, as in a366df6: the trophy notice's and the camera's SDL
+clocks (no test reaches them).
+
+Tested on jaffanator01 (GCC 14.2, llvmpipe and lavapipe, Chimera main of
+2026-11-28) with the games and both firmware files in build/content: the
+core's test script, 71 passed, 1 failed, 1 skipped. The failure is Dead or
+Alive 5 Plus, whose 2.7 GB zip Vita3K reads as corrupted; the published core
+of 2026-11-19 (the old Vita3K) fails the same way, so it is not from this
+move and is followed apart. The skip is its 2x Vulkan run, which needs the
+Vulkan validation layers. Without the games (as on CI): 60 passed, 0 failed,
+9 skipped. Not tried: Gravity Rush, the game of the report.

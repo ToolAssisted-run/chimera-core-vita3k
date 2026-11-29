@@ -1,7 +1,7 @@
 diff --git a/vita3k/renderer/include/renderer/frame_host.h b/vita3k/renderer/include/renderer/frame_host.h
 --- a/vita3k/renderer/include/renderer/frame_host.h
 +++ b/vita3k/renderer/include/renderer/frame_host.h
-@@ -72,6 +72,20 @@
+@@ -89,6 +89,20 @@ public:
          return 0;
      }
  
@@ -25,7 +25,7 @@ diff --git a/vita3k/renderer/include/renderer/frame_host.h b/vita3k/renderer/inc
 diff --git a/vita3k/renderer/include/renderer/state.h b/vita3k/renderer/include/renderer/state.h
 --- a/vita3k/renderer/include/renderer/state.h
 +++ b/vita3k/renderer/include/renderer/state.h
-@@ -119,7 +119,10 @@
+@@ -125,7 +125,10 @@ struct State {
      uint32_t shaders_count_compiled = 0;
      uint32_t programs_count_pre_compiled = 0;
  
@@ -40,10 +40,10 @@ diff --git a/vita3k/renderer/include/renderer/state.h b/vita3k/renderer/include/
 diff --git a/vita3k/renderer/include/renderer/vulkan/screen_renderer.h b/vita3k/renderer/include/renderer/vulkan/screen_renderer.h
 --- a/vita3k/renderer/include/renderer/vulkan/screen_renderer.h
 +++ b/vita3k/renderer/include/renderer/vulkan/screen_renderer.h
-@@ -45,6 +45,14 @@
-     vk::SurfaceFormatKHR surface_format;
-     vk::PresentModeKHR present_mode{};
+@@ -47,6 +47,14 @@ public:
      vk::Extent2D extent;
+     // aspect ratio of the frame being presented, the surface cache can clamp the viewport it is sourced from
+     float frame_aspect = static_cast<float>(DEFAULT_RES_WIDTH) / DEFAULT_RES_HEIGHT;
 +#ifdef CHIMERA
 +    // chimera: what stands in for the swapchain's one image, and the buffer
 +    // it is read back into at every present
@@ -58,7 +58,7 @@ diff --git a/vita3k/renderer/include/renderer/vulkan/screen_renderer.h b/vita3k/
 diff --git a/vita3k/renderer/src/vulkan/overlay_renderer.cpp b/vita3k/renderer/src/vulkan/overlay_renderer.cpp
 --- a/vita3k/renderer/src/vulkan/overlay_renderer.cpp
 +++ b/vita3k/renderer/src/vulkan/overlay_renderer.cpp
-@@ -115,6 +115,7 @@
+@@ -115,6 +115,7 @@ bool OverlayRenderer::init(VKState &state) {
          vkutil::Buffer staging(4);
          staging.init_buffer(vk::BufferUsageFlagBits::eTransferSrc, vkutil::vma_mapped_alloc);
          memcpy(staging.mapped_data, &white_pixel, 4);
@@ -66,7 +66,7 @@ diff --git a/vita3k/renderer/src/vulkan/overlay_renderer.cpp b/vita3k/renderer/s
  
          vk::BufferImageCopy region{
              .bufferOffset = 0,
-@@ -187,6 +188,7 @@
+@@ -187,6 +188,7 @@ bool OverlayRenderer::init(VKState &state) {
          vkutil::Buffer staging(4);
          staging.init_buffer(vk::BufferUsageFlagBits::eTransferSrc, vkutil::vma_mapped_alloc);
          memcpy(staging.mapped_data, &white_pixel, 4);
@@ -74,7 +74,7 @@ diff --git a/vita3k/renderer/src/vulkan/overlay_renderer.cpp b/vita3k/renderer/s
  
          vk::BufferImageCopy region{
              .bufferOffset = 0,
-@@ -517,6 +519,7 @@
+@@ -517,6 +519,7 @@ vk::ImageView OverlayRenderer::upload_font(vk::CommandBuffer cmd, const overlay:
      vkutil::Buffer staging(total_size);
      staging.init_buffer(vk::BufferUsageFlagBits::eTransferSrc, vkutil::vma_mapped_alloc);
      memcpy(staging.mapped_data, glyph_data.data(), total_size);
@@ -82,7 +82,7 @@ diff --git a/vita3k/renderer/src/vulkan/overlay_renderer.cpp b/vita3k/renderer/s
  
      vk::ImageSubresourceRange range{
          .aspectMask = vk::ImageAspectFlagBits::eColor,
-@@ -623,6 +626,7 @@
+@@ -623,6 +626,7 @@ void OverlayRenderer::upload_image(vk::CommandBuffer cmd, const overlay::image_i
      vkutil::Buffer staging(data_size);
      staging.init_buffer(vk::BufferUsageFlagBits::eTransferSrc, vkutil::vma_mapped_alloc);
      memcpy(staging.mapped_data, img->get_data(), data_size);
@@ -90,7 +90,7 @@ diff --git a/vita3k/renderer/src/vulkan/overlay_renderer.cpp b/vita3k/renderer/s
  
      vk::ImageSubresourceRange all_mips{
          .aspectMask = vk::ImageAspectFlagBits::eColor,
-@@ -788,6 +792,7 @@
+@@ -788,6 +792,7 @@ void OverlayRenderer::draw_command(vk::CommandBuffer cmd,
  
      memcpy(static_cast<uint8_t *>(vb.mapped_data) + m_vertex_buffer_offset,
          draw_cmd.verts.data(), data_size);
@@ -101,7 +101,7 @@ diff --git a/vita3k/renderer/src/vulkan/overlay_renderer.cpp b/vita3k/renderer/s
 diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulkan/renderer.cpp
 --- a/vita3k/renderer/src/vulkan/renderer.cpp
 +++ b/vita3k/renderer/src/vulkan/renderer.cpp
-@@ -143,7 +143,11 @@
+@@ -158,7 +158,11 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_report_callback(
  }
  
  const static std::vector<const char *> required_device_extensions = {
@@ -113,7 +113,7 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
      // needed in order to use storage buffers
      vk::KHRStorageBufferStorageClassExtensionName,
      // needed in order to use negative viewport height
-@@ -294,7 +298,10 @@
+@@ -309,7 +313,10 @@ static bool select_queues(VKState &vk_state,
  #ifndef __ANDROID__
              && (queue_family.queueFlags & vk::QueueFlagBits::eTransfer)
  #endif
@@ -125,7 +125,7 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
              vk::DeviceQueueCreateInfo queue_create_info{
                  .queueFamilyIndex = i,
                  .queueCount = queue_family.queueCount,
-@@ -378,6 +385,17 @@
+@@ -394,6 +401,17 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
  
          if (!detect_patch_bcn(&texture_cache.support_dxt))
              return false;
@@ -143,22 +143,25 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
  #else
          VULKAN_HPP_DEFAULT_DISPATCHER.init();
  #endif
-@@ -392,8 +410,13 @@
+@@ -408,6 +426,9 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
  
          std::vector<const char *> instance_extensions;
          instance_extensions.reserve(8);
 +#ifdef CHIMERA
 +        // chimera: no window, so no surface extension of any kind
 +#else
-         instance_extensions.push_back(vk::KHRSurfaceExtensionName);
--#ifdef _WIN32
+         auto *frame_host = this->renderer::State::frame;
+         if (const auto *provider = frame_host->vulkan_surface_provider()) {
+             instance_extensions = provider->instance_extensions();
+@@ -426,6 +447,7 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
+                 return false;
+ #endif
+         }
 +#endif
-+#ifdef CHIMERA
-+#elif defined(_WIN32)
-         instance_extensions.push_back(vk::KHRWin32SurfaceExtensionName);
- #elif defined(__APPLE__)
-         instance_extensions.push_back(vk::EXTMetalSurfaceExtensionName);
-@@ -598,11 +621,13 @@
+ 
+         const std::set<std::string> optional_instance_extensions = {
+             vk::KHRGetPhysicalDeviceProperties2ExtensionName,
+@@ -647,11 +669,13 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
              return false;
          }
  
@@ -172,7 +175,7 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
  
          // use these features (because they are used by the vita GPU) if they are available
          vk::PhysicalDeviceFeatures enabled_features{
-@@ -913,7 +938,13 @@
+@@ -969,10 +993,16 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
          LOG_WARN("Failed to initialize Vulkan overlay renderer, overlays will be disabled");
      }
  
@@ -182,11 +185,14 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
 +    support_fsr = false;
 +#else
      support_fsr &= static_cast<bool>(screen_renderer.surface_capabilities.supportedUsageFlags & vk::ImageUsageFlagBits::eStorage);
+     // The FSR storage shaders write rgba8; BGRA8 swapchain views are not format-compatible.
+     support_fsr &= screen_renderer.surface_format.format == vk::Format::eR8G8B8A8Unorm;
+     support_fsr &= static_cast<bool>(physical_device.getFormatProperties(screen_renderer.surface_format.format).optimalTilingFeatures & vk::FormatFeatureFlagBits::eStorageImage);
 +#endif
  
-     return true;
+     return init();
  }
-@@ -1167,6 +1198,8 @@
+@@ -1242,6 +1272,8 @@ void VKState::render_frame(DisplayState &display, const GxmState &gxm, MemState
              // copy surface to staging buffer
              const vk::DeviceSize texture_data_size = frame.pitch * frame.image_size.y * 4;
              memcpy(screen_renderer.vita_surface_staging_info.pMappedData, frame.base.get(mem), texture_data_size);
@@ -198,7 +204,7 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
 diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/src/vulkan/screen_renderer.cpp
 --- a/vita3k/renderer/src/vulkan/screen_renderer.cpp
 +++ b/vita3k/renderer/src/vulkan/screen_renderer.cpp
-@@ -75,6 +75,11 @@
+@@ -74,6 +74,11 @@ ScreenRenderer::ScreenRenderer(VKState &state)
  }
  
  bool ScreenRenderer::create() {
@@ -207,10 +213,10 @@ diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/sr
 +    // to an image of our own (create_swapchain) and read back (swap_window)
 +    return true;
 +#endif
-     if (this->surface) {
- #ifdef __ANDROID__
-         SDL_Vulkan_DestroySurface(state.instance, this->surface, nullptr);
-@@ -169,7 +174,14 @@
+     if (this->surface)
+         destroy_surface();
+ 
+@@ -151,7 +156,14 @@ bool ScreenRenderer::create() {
  }
  
  bool ScreenRenderer::setup() {
@@ -225,7 +231,7 @@ diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/sr
  
      bool surface_format_found = false;
  
-@@ -209,7 +221,11 @@
+@@ -198,7 +210,11 @@ bool ScreenRenderer::setup() {
      // the only drawback for mailbox is that it draws more power, so maybe on a portable device use something else
      // this one should always be available
      present_mode = vk::PresentModeKHR::eImmediate;
@@ -237,7 +243,7 @@ diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/sr
      for (const auto &mode : present_modes) {
          if (mode == vk::PresentModeKHR::eMailbox) {
              present_mode = mode;
-@@ -242,6 +258,30 @@
+@@ -231,6 +247,30 @@ bool ScreenRenderer::setup() {
  }
  
  void ScreenRenderer::create_swapchain() {
@@ -268,7 +274,7 @@ diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/sr
      surface_capabilities = state.physical_device.getSurfaceCapabilitiesKHR(surface);
  
      if (surface_capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max()) {
-@@ -297,6 +337,7 @@
+@@ -286,6 +326,7 @@ void ScreenRenderer::create_swapchain() {
      // Get Swapchain Images
      swapchain_images = state.device.getSwapchainImagesKHR(swapchain);
      swapchain_size = swapchain_images.size();
@@ -276,7 +282,7 @@ diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/sr
  
      // Get Image views
      swapchain_views.resize(swapchain_size);
-@@ -348,10 +389,19 @@
+@@ -337,10 +378,19 @@ void ScreenRenderer::destroy_swapchain() {
          state.device.destroy(view);
      swapchain_views.clear();
  
@@ -296,7 +302,7 @@ diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/sr
  }
  
  void ScreenRenderer::cleanup() {
-@@ -386,8 +436,17 @@
+@@ -375,8 +425,17 @@ void ScreenRenderer::cleanup() {
          state.device.destroy(view);
      swapchain_views.clear();
  
@@ -314,16 +320,21 @@ diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/sr
  
      for (uint32_t i = 0; i <= swapchain_size; i++) {
          if (i != swapchain_size)
-@@ -404,7 +463,7 @@
+@@ -395,11 +454,13 @@ void ScreenRenderer::cleanup() {
+ }
  
- #ifdef __ANDROID__
-     SDL_Vulkan_DestroySurface(state.instance, surface, nullptr);
--#else
-+#elif !defined(CHIMERA)
-     state.instance.destroy(surface);
- #endif
+ void ScreenRenderer::destroy_surface() {
++#ifndef CHIMERA // chimera: there is no surface
+     const auto *frame_host = static_cast<renderer::State &>(state).frame;
+     if (const auto *provider = frame_host->vulkan_surface_provider())
+         provider->destroy_surface(static_cast<VkInstance>(state.instance), static_cast<VkSurfaceKHR>(surface));
+     else
+         state.instance.destroySurfaceKHR(surface);
++#endif
      surface = nullptr;
-@@ -432,9 +491,15 @@
+ }
+ 
+@@ -425,9 +486,15 @@ bool ScreenRenderer::acquire_swapchain_image() {
          return false;
      }
  
@@ -339,7 +350,7 @@ diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/sr
  
      const bool has_acquired_image = acquire_result == vk::Result::eSuccess || acquire_result == vk::Result::eSuboptimalKHR;
      if (!has_acquired_image) {
-@@ -538,6 +603,37 @@
+@@ -531,6 +598,37 @@ void ScreenRenderer::swap_window() {
          return;
      }
  
@@ -377,7 +388,7 @@ diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/sr
      // first submit the command buffer
      current_cmd_buffer.endRenderPass();
      current_cmd_buffer.end();
-@@ -638,7 +734,12 @@
+@@ -645,7 +743,12 @@ void ScreenRenderer::create_render_pass() {
          .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
          .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
          .initialLayout = vk::ImageLayout::eUndefined,
@@ -390,7 +401,7 @@ diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/sr
      };
      vk::AttachmentReference attachment_ref{
          .attachment = 0,
-@@ -697,8 +798,13 @@
+@@ -704,8 +807,13 @@ bool ScreenRenderer::ensure_swapchain() {
      if (!window_has_drawable_size(state))
          return false;
  
@@ -404,7 +415,7 @@ diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/sr
  
      if (!rebuild_swapchain_if_visible()) {
          need_rebuild = true;
-@@ -726,7 +832,11 @@
+@@ -733,7 +841,11 @@ bool ScreenRenderer::rebuild_swapchain_if_visible() {
  #endif
  
      create_swapchain();
@@ -419,7 +430,7 @@ diff --git a/vita3k/renderer/src/vulkan/screen_renderer.cpp b/vita3k/renderer/sr
 diff --git a/vita3k/renderer/src/vulkan/surface_cache.cpp b/vita3k/renderer/src/vulkan/surface_cache.cpp
 --- a/vita3k/renderer/src/vulkan/surface_cache.cpp
 +++ b/vita3k/renderer/src/vulkan/surface_cache.cpp
-@@ -1364,6 +1364,7 @@
+@@ -1632,6 +1632,7 @@ void VKSurfaceCache::perform_post_surface_sync(const MemState &mem, ColorSurface
  
          int src_stride = pixel_stride * 4;
          int dst_stride = pixel_stride * 3;
@@ -427,9 +438,9 @@ diff --git a/vita3k/renderer/src/vulkan/surface_cache.cpp b/vita3k/renderer/src/
          sws_scale(surface->sws_context, reinterpret_cast<const uint8_t *const *>(&surface->copy_buffer->mapped_data), &src_stride, 0, surface->original_height, &pixels, &dst_stride);
          return;
      }
-@@ -1492,6 +1493,7 @@
-     // this will cause a waitIdle, not an issue
-     vkutil::end_single_time_command(state.device, state.general_queue, state.general_command_pool, cmd_buffer);
+@@ -1752,6 +1753,7 @@ std::vector<uint32_t> VKSurfaceCache::dump_frame(Ptr<const void> address, uint32
+         vkutil::end_single_time_command(state.device, state.general_queue, state.general_command_pool, cmd_buffer);
+     }
  
 +    temp_buff.will_read();
      memcpy(frame.data(), temp_buff.mapped_data, frame.size() * 4);
@@ -438,7 +449,7 @@ diff --git a/vita3k/renderer/src/vulkan/surface_cache.cpp b/vita3k/renderer/src/
 diff --git a/vita3k/renderer/src/vulkan/texture.cpp b/vita3k/renderer/src/vulkan/texture.cpp
 --- a/vita3k/renderer/src/vulkan/texture.cpp
 +++ b/vita3k/renderer/src/vulkan/texture.cpp
-@@ -518,6 +518,7 @@
+@@ -545,6 +545,7 @@ void VKTextureCache::upload_texture_impl(SceGxmTextureBaseFormat base_format, ui
      }
  
      memcpy(static_cast<uint8_t *>(staging_buffer.buffer.mapped_data) + staging_buffer.used_so_far, text_data, upload_size);
@@ -449,7 +460,7 @@ diff --git a/vita3k/renderer/src/vulkan/texture.cpp b/vita3k/renderer/src/vulkan
 diff --git a/vita3k/vkutil/include/vkutil/objects.h b/vita3k/vkutil/include/vkutil/objects.h
 --- a/vita3k/vkutil/include/vkutil/objects.h
 +++ b/vita3k/vkutil/include/vkutil/objects.h
-@@ -84,6 +84,14 @@
+@@ -87,6 +87,14 @@ struct Buffer {
      Buffer &operator=(Buffer const &) = delete;
  
      void init_buffer(vk::BufferUsageFlags usage_flags, const vma::AllocationCreateInfo &alloc_create_info = vma_auto_alloc);
@@ -467,8 +478,8 @@ diff --git a/vita3k/vkutil/include/vkutil/objects.h b/vita3k/vkutil/include/vkut
 diff --git a/vita3k/vkutil/src/objects.cpp b/vita3k/vkutil/src/objects.cpp
 --- a/vita3k/vkutil/src/objects.cpp
 +++ b/vita3k/vkutil/src/objects.cpp
-@@ -212,6 +212,16 @@
-     cursor = align(cursor, alignment);
+@@ -252,6 +252,16 @@ bool RingBuffer::allocate(uint32_t data_size, bool overwrite_when_full) {
+     return true;
  }
  
 +void Buffer::wrote(vk::DeviceSize offset, vk::DeviceSize size) {

@@ -291,6 +291,10 @@ bool boot(const std::string &host_name, const Options &options, BridgeFrame &fra
     // rest on the device and the machine sharing pages, which a sandbox's
     // bridge does not give: the renderer copies what it needs instead.
     cfg.memory_mapping = "disabled";
+    // Cheat codes (upstream's, on by default) rewrite the game's memory from a
+    // file beside the emulator: a movie would play differently wherever that
+    // file is. Off; a run is the game's own.
+    cfg.enable_cheats = false;
     cfg.show_compile_shaders = false;
     cfg.async_pipeline_compilation = false;
     cfg.shader_cache = false;

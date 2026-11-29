@@ -54,7 +54,7 @@ set_source_files_properties(${GEN}/gl-bridge-guest.cpp PROPERTIES INCLUDE_DIRECT
 # the libraries upstream's program links, minus the GUI (which brought
 # pugixml with it)
 target_link_libraries(vita3k-run-native PRIVATE
-	app audio compat config cppcommon ctrl dialog display ime lang gdbstub gxm io miniz
+	app audio cheat compat config ctrl dialog display ime lang gdbstub gxm io miniz
 	modules motion packages patch renderer shader touch util psvpfsparser pugixml::pugixml
 	SDL3::SDL3 OpenGL::EGL chimera-vkbridge ${CMAKE_DL_LIBS})
 

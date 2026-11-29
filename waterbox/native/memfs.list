@@ -27,6 +27,7 @@
 	mkdir;
 	mkdirat;
 	rmdir;
+	remove;
 	unlink;
 	unlinkat;
 	rename;

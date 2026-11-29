@@ -36,5 +36,9 @@ target_include_directories(chimera-vkbridge PRIVATE ${MB}/source/vk ${GENVK} ${M
 # the generated wrappers want glad 2's types: built apart from Vita3K's glad
 set_source_files_properties(${GEN}/gl-bridge-guest.cpp PROPERTIES INCLUDE_DIRECTORIES "${W}/glad/include;${GEN};${MB}/source/gl")
 target_link_libraries(vita3k-guest-core PUBLIC
-	app audio compat config cppcommon ctrl dialog display ime lang gdbstub gxm io miniz
+	app audio cheat compat config ctrl dialog display ime lang gdbstub gxm io miniz
 	modules motion packages patch renderer shader touch util psvpfsparser pugixml::pugixml chimera-vkbridge)
+
+# musl's <limits.h> defines PAGE_SIZE, which psvpfsparser's PfsSaveData.cpp
+# names as a constant of its own: see no-page-size.h
+target_compile_options(psvpfsparser PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/no-page-size.h)

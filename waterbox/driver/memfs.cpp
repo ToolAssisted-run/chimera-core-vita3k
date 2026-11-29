@@ -889,6 +889,16 @@ int unlink(const char *path) {
 int rmdir(const char *path) {
     return unlinkat(AT_FDCWD, path, AT_REMOVEDIR);
 }
+// musl's remove() makes the unlink and rmdir system calls itself rather than
+// calling these functions, so it is the machine's too: libstdc++'s
+// std::filesystem::remove and remove_all go through it (upstream's install
+// clears a game's folder before unpacking it)
+int remove(const char *path) {
+    const int r = unlinkat(AT_FDCWD, path, 0);
+    if (r != 0 && errno == EISDIR)
+        return unlinkat(AT_FDCWD, path, AT_REMOVEDIR);
+    return r;
+}
 
 int renameat2(int olddirfd, const char *oldpath, int newdirfd, const char *newpath, unsigned int flags) {
     bool mine_old, mine_new;

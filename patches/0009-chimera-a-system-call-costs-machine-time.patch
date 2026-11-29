@@ -1,7 +1,7 @@
 diff --git a/vita3k/chimera/include/chimera/vsched.h b/vita3k/chimera/include/chimera/vsched.h
 --- a/vita3k/chimera/include/chimera/vsched.h
 +++ b/vita3k/chimera/include/chimera/vsched.h
-@@ -78,6 +78,13 @@
+@@ -78,6 +78,13 @@ uint64_t vsched_cpu_hz(void);
  void vsched_cpu_charge(uint64_t instructions);
  uint64_t vsched_cpu_remaining(void);
  void vsched_cpu_slice_over(void);
@@ -15,7 +15,7 @@ diff --git a/vita3k/chimera/include/chimera/vsched.h b/vita3k/chimera/include/ch
  
  // Thread-local storage without ELF TLS: every thread owns a slot in
  // [0, VSCHED_SLOTS) for its whole life (slots are reused after exit).
-@@ -92,6 +99,8 @@
+@@ -92,6 +99,8 @@ void vsched_register_thread_exit(void (*fn)(int slot));
  int vsched_thread_count(void);
  uint32_t vsched_current_id(void);
  uint64_t vsched_switch_count(void);
@@ -35,7 +35,7 @@ diff --git a/vita3k/chimera/src/vsched.cpp b/vita3k/chimera/src/vsched.cpp
  static const size_t THREAD_STACK_BYTES = 8u << 20;
  
  enum state_t {
-@@ -52,6 +53,7 @@
+@@ -52,6 +53,7 @@ static uint64_t g_now;
  static uint32_t g_next_id;
  static uint64_t g_wait_seq;
  static uint64_t g_switches;
@@ -43,7 +43,7 @@ diff --git a/vita3k/chimera/src/vsched.cpp b/vita3k/chimera/src/vsched.cpp
  static int g_count;
  
  // 2013-01-01 00:00:00 UTC until the driver says otherwise
-@@ -60,6 +62,7 @@
+@@ -60,6 +62,7 @@ static uint64_t g_calendar_start = 1356998400ull;
  static uint64_t g_cpu_hz = DEFAULT_CPU_HZ;
  static uint64_t g_cpu_frac; // nanoseconds * hz not yet charged
  static uint64_t g_slice_left = CPU_SLICE;
@@ -51,7 +51,7 @@ diff --git a/vita3k/chimera/src/vsched.cpp b/vita3k/chimera/src/vsched.cpp
  
  [[noreturn]] static void die(const char *what) {
      fprintf(stderr, "vsched: %s (now=%llu ns, threads=%d)\n", what, (unsigned long long)g_now, g_count);
-@@ -99,13 +102,20 @@
+@@ -99,13 +102,20 @@ static void fpu_restore(const vthread *t) {
      __asm__ volatile("fldcw %0" : : "m"(t->fcw));
  }
  
@@ -74,7 +74,7 @@ diff --git a/vita3k/chimera/src/vsched.cpp b/vita3k/chimera/src/vsched.cpp
  }
  
  // The next runnable thread after `from` in ring order, or null.
-@@ -120,7 +130,7 @@
+@@ -120,7 +130,7 @@ static vthread *next_runnable_after(vthread *from) {
  }
  
  // When nothing is runnable, time jumps to the earliest deadline.
@@ -83,7 +83,7 @@ diff --git a/vita3k/chimera/src/vsched.cpp b/vita3k/chimera/src/vsched.cpp
      uint64_t best = VSCHED_INFINITE;
      for (vthread *t = g_head; t; t = t->next)
          if (t->state == WAITING && t->deadline < best)
-@@ -129,18 +139,42 @@
+@@ -129,18 +139,42 @@ static void advance_to_next_deadline(void) {
          die("every thread is waiting forever");
      if (best > g_now)
          g_now = best;
@@ -129,7 +129,7 @@ diff --git a/vita3k/chimera/src/vsched.cpp b/vita3k/chimera/src/vsched.cpp
      sem_post(&t->sem);
      while (sem_wait(&self->sem) != 0) {
      }
-@@ -152,16 +186,16 @@
+@@ -152,16 +186,16 @@ static void switch_to(vthread *t) {
  // The current thread is no longer runnable: find who runs next.
  static void schedule_away(void) {
      vthread *self = g_cur;
@@ -149,7 +149,7 @@ diff --git a/vita3k/chimera/src/vsched.cpp b/vita3k/chimera/src/vsched.cpp
      }
  }
  
-@@ -247,16 +281,16 @@
+@@ -247,16 +281,16 @@ void vsched_exit(void) {
      g_count--;
      // choose the successor the way schedule_away would, starting after prev
      vthread *t = nullptr;
@@ -170,7 +170,7 @@ diff --git a/vita3k/chimera/src/vsched.cpp b/vita3k/chimera/src/vsched.cpp
      sem_post(&t->sem);
      // the thread struct outlives us until nobody can name it; leak it
      // deliberately (a few hundred bytes per thread ever created)
-@@ -283,13 +317,14 @@
+@@ -283,13 +317,14 @@ void vsched_advance(uint64_t ns) {
  void vsched_yield(uint64_t cost_ns) {
      if (!g_cur)
          return; // before the machine exists (static initialisers), a yield is nothing
@@ -188,7 +188,7 @@ diff --git a/vita3k/chimera/src/vsched.cpp b/vita3k/chimera/src/vsched.cpp
  }
  
  void vsched_yield_default(void) {
-@@ -385,6 +420,14 @@
+@@ -385,6 +420,14 @@ void vsched_cpu_slice_over(void) {
      vsched_yield(0);
  }
  
@@ -203,7 +203,7 @@ diff --git a/vita3k/chimera/src/vsched.cpp b/vita3k/chimera/src/vsched.cpp
  int vsched_slot(void) {
      return g_cur ? g_cur->slot : 0;
  }
-@@ -413,3 +456,7 @@
+@@ -413,3 +456,7 @@ uint32_t vsched_current_id(void) {
  uint64_t vsched_switch_count(void) {
      return g_switches;
  }
@@ -225,10 +225,10 @@ diff --git a/vita3k/modules/module_parent.cpp b/vita3k/modules/module_parent.cpp
  static constexpr bool LOG_UNK_NIDS_ALWAYS = false;
  
  #define LIBRARY(name) extern const LibraryInitFn import_library_init_##name;
-@@ -150,6 +154,12 @@
+@@ -150,6 +154,12 @@ static void log_import_call(char emulation_level, uint32_t nid, SceUID thread_id
  }
  
- void call_import(EmuEnvState &emuenv, CPUState &cpu, uint32_t nid, SceUID thread_id) {
+ CallResult call_import(EmuEnvState &emuenv, CPUState &cpu, uint32_t nid, SceUID thread_id) {
 +#ifdef CHIMERA
 +    // the machine pays for the call as the console pays for a system call
 +    // (vsched_hle_call): a game polling one in a loop no longer runs it

@@ -1,7 +1,7 @@
 diff --git a/vita3k/ngs/include/ngs/system.h b/vita3k/ngs/include/ngs/system.h
 --- a/vita3k/ngs/include/ngs/system.h
 +++ b/vita3k/ngs/include/ngs/system.h
-@@ -209,7 +209,9 @@
+@@ -209,7 +209,9 @@ struct ModuleData {
          return info.data.cast<T>().get(mem);
      }
  
@@ -15,7 +15,7 @@ diff --git a/vita3k/ngs/include/ngs/system.h b/vita3k/ngs/include/ngs/system.h
 diff --git a/vita3k/ngs/src/modules/atrac9.cpp b/vita3k/ngs/src/modules/atrac9.cpp
 --- a/vita3k/ngs/src/modules/atrac9.cpp
 +++ b/vita3k/ngs/src/modules/atrac9.cpp
-@@ -105,19 +105,31 @@
+@@ -105,19 +105,31 @@ bool Atrac9Module::decode_more_data(KernelState &kern, const MemState &mem, cons
              if ((state->current_buffer == -1)
                  || !params->buffer_params[state->current_buffer].buffer
                  || (params->buffer_params[state->current_buffer].bytes_count == 0)) {
@@ -54,7 +54,7 @@ diff --git a/vita3k/ngs/src/modules/atrac9.cpp b/vita3k/ngs/src/modules/atrac9.c
          }
  
          scheduler_lock.lock();
-@@ -272,8 +284,13 @@
+@@ -272,8 +284,13 @@ bool Atrac9Module::decode_more_data(KernelState &kern, const MemState &mem, cons
          voice_lock.unlock();
          scheduler_lock.unlock();
  
@@ -70,7 +70,7 @@ diff --git a/vita3k/ngs/src/modules/atrac9.cpp b/vita3k/ngs/src/modules/atrac9.c
  
          scheduler_lock.lock();
          voice_lock.lock();
-@@ -315,6 +332,10 @@
+@@ -315,6 +332,10 @@ bool Atrac9Module::process(KernelState &kern, const MemState &mem, const SceUID
              break;
          }
      }
@@ -84,7 +84,7 @@ diff --git a/vita3k/ngs/src/modules/atrac9.cpp b/vita3k/ngs/src/modules/atrac9.c
 diff --git a/vita3k/ngs/src/modules/player.cpp b/vita3k/ngs/src/modules/player.cpp
 --- a/vita3k/ngs/src/modules/player.cpp
 +++ b/vita3k/ngs/src/modules/player.cpp
-@@ -147,20 +147,32 @@
+@@ -160,20 +160,32 @@ bool PlayerModule::process(KernelState &kern, const MemState &mem, const SceUID
                  if ((state->current_buffer == -1)
                      || !params->buffer_params[state->current_buffer].buffer
                      || (params->buffer_params[state->current_buffer].bytes_count == 0)) {
@@ -127,7 +127,7 @@ diff --git a/vita3k/ngs/src/modules/player.cpp b/vita3k/ngs/src/modules/player.c
 diff --git a/vita3k/ngs/src/ngs.cpp b/vita3k/ngs/src/ngs.cpp
 --- a/vita3k/ngs/src/ngs.cpp
 +++ b/vita3k/ngs/src/ngs.cpp
-@@ -144,10 +144,16 @@
+@@ -144,10 +144,16 @@ bool ModuleData::unlock_params(const MemState &mem) {
      return false;
  }
  

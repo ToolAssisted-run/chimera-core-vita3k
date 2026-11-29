@@ -1,7 +1,7 @@
 diff --git a/vita3k/modules/SceNgsUser/SceNgs.cpp b/vita3k/modules/SceNgsUser/SceNgs.cpp
 --- a/vita3k/modules/SceNgsUser/SceNgs.cpp
 +++ b/vita3k/modules/SceNgsUser/SceNgs.cpp
-@@ -360,6 +360,28 @@
+@@ -361,6 +361,28 @@ EXPORT(SceInt32, sceNgsRackRelease, ngs::Rack *rack, Ptr<void> callback) {
      std::unique_lock<std::recursive_mutex> lock(rack->system->voice_scheduler.mutex);
      if (!rack->system->voice_scheduler.is_updating) {
          ngs::release_rack(emuenv.ngs, emuenv.mem, rack->system, rack);
@@ -33,7 +33,7 @@ diff --git a/vita3k/modules/SceNgsUser/SceNgs.cpp b/vita3k/modules/SceNgsUser/Sc
 diff --git a/vita3k/ngs/include/ngs/scheduler.h b/vita3k/ngs/include/ngs/scheduler.h
 --- a/vita3k/ngs/include/ngs/scheduler.h
 +++ b/vita3k/ngs/include/ngs/scheduler.h
-@@ -64,6 +64,18 @@
+@@ -64,6 +64,18 @@ struct VoiceScheduler {
      std::recursive_mutex mutex;
      machine::condition_variable condvar;
      bool is_updating = false;
@@ -55,7 +55,7 @@ diff --git a/vita3k/ngs/include/ngs/scheduler.h b/vita3k/ngs/include/ngs/schedul
 diff --git a/vita3k/ngs/src/scheduler.cpp b/vita3k/ngs/src/scheduler.cpp
 --- a/vita3k/ngs/src/scheduler.cpp
 +++ b/vita3k/ngs/src/scheduler.cpp
-@@ -122,19 +122,41 @@
+@@ -130,19 +130,41 @@ bool VoiceScheduler::off(const MemState &mem, Voice *voice) {
      return true;
  }
  
@@ -98,7 +98,7 @@ diff --git a/vita3k/ngs/src/scheduler.cpp b/vita3k/ngs/src/scheduler.cpp
          // Modify the state, in peace....
          std::unique_lock<std::mutex> voice_lock(*voice->voice_mutex);
          memset(voice->products, 0, sizeof(voice->products));
-@@ -148,8 +170,16 @@
+@@ -157,8 +179,16 @@ void VoiceScheduler::update(KernelState &kern, const MemState &mem, const SceUID
                      finished = true;
                      finished_module = voice->rack->modules[i]->module_id();
                  }
@@ -115,7 +115,7 @@ diff --git a/vita3k/ngs/src/scheduler.cpp b/vita3k/ngs/src/scheduler.cpp
          if (finished) {
              voice->is_keyed_off = true;
              voice->transition(mem, VOICE_STATE_FINALIZING);
-@@ -158,6 +188,11 @@
+@@ -167,6 +197,11 @@ void VoiceScheduler::update(KernelState &kern, const MemState &mem, const SceUID
                  scheduler_lock.unlock();
                  voice->invoke_callback(kern, mem, thread_id, voice->finished_callback, voice->finished_callback_user_data, finished_module);
                  scheduler_lock.lock();
@@ -127,7 +127,7 @@ diff --git a/vita3k/ngs/src/scheduler.cpp b/vita3k/ngs/src/scheduler.cpp
                  voice_lock.lock();
              }
              voice->is_keyed_off = false;
-@@ -172,6 +207,7 @@
+@@ -181,6 +216,7 @@ void VoiceScheduler::update(KernelState &kern, const MemState &mem, const SceUID
  
          voice->frame_count++;
      }
@@ -138,7 +138,7 @@ diff --git a/vita3k/ngs/src/scheduler.cpp b/vita3k/ngs/src/scheduler.cpp
 diff --git a/vita3k/overlay/src/overlay.cpp b/vita3k/overlay/src/overlay.cpp
 --- a/vita3k/overlay/src/overlay.cpp
 +++ b/vita3k/overlay/src/overlay.cpp
-@@ -163,7 +163,19 @@
+@@ -159,7 +159,19 @@ void user_interface::stop_input_processing(bool stop_pad_interception) {
      const bool interactive = m_interactive.load();
      const bool same_thread = interactive && std::this_thread::get_id() == m_input_loop_thread_id;
      if (interactive && !same_thread) {

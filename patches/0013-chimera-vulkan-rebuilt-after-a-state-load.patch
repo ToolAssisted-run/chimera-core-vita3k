@@ -1,7 +1,7 @@
 diff --git a/vita3k/renderer/include/renderer/frame_host.h b/vita3k/renderer/include/renderer/frame_host.h
 --- a/vita3k/renderer/include/renderer/frame_host.h
 +++ b/vita3k/renderer/include/renderer/frame_host.h
-@@ -103,6 +103,13 @@
+@@ -120,6 +120,13 @@ public:
      }
      virtual void lost_context() {
      }
@@ -18,10 +18,10 @@ diff --git a/vita3k/renderer/include/renderer/frame_host.h b/vita3k/renderer/inc
 diff --git a/vita3k/renderer/include/renderer/vulkan/state.h b/vita3k/renderer/include/renderer/vulkan/state.h
 --- a/vita3k/renderer/include/renderer/vulkan/state.h
 +++ b/vita3k/renderer/include/renderer/vulkan/state.h
-@@ -128,6 +128,17 @@
-     bool create(std::unique_ptr<renderer::State> &state, const Config &config);
+@@ -144,6 +144,17 @@ struct VKState : public renderer::State {
      void late_init(const Config &cfg, const std::string_view game_id, MemState &mem) override;
      void cleanup() override;
+     void wait_thread_function(const MemState &mem);
 +    // every Vulkan object this state made, the device and the instance
 +    void destroy_objects();
 +
@@ -39,7 +39,7 @@ diff --git a/vita3k/renderer/include/renderer/vulkan/state.h b/vita3k/renderer/i
 diff --git a/vita3k/renderer/include/renderer/vulkan/surface_cache.h b/vita3k/renderer/include/renderer/vulkan/surface_cache.h
 --- a/vita3k/renderer/include/renderer/vulkan/surface_cache.h
 +++ b/vita3k/renderer/include/renderer/vulkan/surface_cache.h
-@@ -223,6 +223,9 @@
+@@ -246,6 +246,9 @@ public:
  
      // Called after the render has been done
      void perform_post_surface_sync(const MemState &mem, ColorSurfaceCacheInfo *surface);
@@ -52,18 +52,19 @@ diff --git a/vita3k/renderer/include/renderer/vulkan/surface_cache.h b/vita3k/re
 diff --git a/vita3k/renderer/include/renderer/vulkan/types.h b/vita3k/renderer/include/renderer/vulkan/types.h
 --- a/vita3k/renderer/include/renderer/vulkan/types.h
 +++ b/vita3k/renderer/include/renderer/vulkan/types.h
-@@ -17,6 +17,7 @@
- 
- #pragma once
+@@ -19,6 +19,7 @@
+ #include <array>
+ #include <deque>
  
 +#include <set>
  #include <renderer/texture_cache.h>
  #include <renderer/types.h>
  #include <shader/uniform_block.h>
-@@ -343,6 +344,23 @@
+@@ -391,6 +392,23 @@ struct VKContext : public renderer::Context {
+ 
      // check (when the render target has macroblock set) if we are drawing to another block
      void check_for_macroblock_change(bool is_draw);
- 
++
 +    // the Vulkan objects of this context, as the constructor makes them
 +    void make_objects();
 +#ifdef CHIMERA
@@ -80,11 +81,10 @@ diff --git a/vita3k/renderer/include/renderer/vulkan/types.h b/vita3k/renderer/i
 +    void chimera_scene_begins();
 +    void chimera_scene_ends();
 +#endif
-+
- private:
-     void wait_thread_function(const MemState &mem);
  };
-@@ -369,8 +387,21 @@
+ 
+ struct VKRenderTarget : public renderer::RenderTarget {
+@@ -418,8 +436,21 @@ struct VKRenderTarget : public renderer::RenderTarget {
  
      VKRenderTarget(VKState &state, const SceGxmRenderTargetParams &params);
      ~VKRenderTarget() override;
@@ -109,7 +109,7 @@ diff --git a/vita3k/renderer/include/renderer/vulkan/types.h b/vita3k/renderer/i
 diff --git a/vita3k/renderer/src/batch.cpp b/vita3k/renderer/src/batch.cpp
 --- a/vita3k/renderer/src/batch.cpp
 +++ b/vita3k/renderer/src/batch.cpp
-@@ -252,6 +252,10 @@
+@@ -319,6 +319,10 @@ static void render_loop(renderer::State &state, DisplayState &display, GxmState
              if (bg->get_data())
                  loading->set_background_image(std::move(bg));
              loading->set_background_only();
@@ -123,7 +123,7 @@ diff --git a/vita3k/renderer/src/batch.cpp b/vita3k/renderer/src/batch.cpp
 diff --git a/vita3k/renderer/src/sync.cpp b/vita3k/renderer/src/sync.cpp
 --- a/vita3k/renderer/src/sync.cpp
 +++ b/vita3k/renderer/src/sync.cpp
-@@ -59,6 +59,12 @@
+@@ -59,6 +59,12 @@ COMMAND(handle_wait_sync_object) {
      const uint32_t timestamp = helper.pop<uint32_t>();
  
      renderer::wishlist(sync, timestamp);
@@ -139,7 +139,7 @@ diff --git a/vita3k/renderer/src/sync.cpp b/vita3k/renderer/src/sync.cpp
 diff --git a/vita3k/renderer/src/vulkan/context.cpp b/vita3k/renderer/src/vulkan/context.cpp
 --- a/vita3k/renderer/src/vulkan/context.cpp
 +++ b/vita3k/renderer/src/vulkan/context.cpp
-@@ -124,6 +124,48 @@
+@@ -125,6 +125,48 @@ void VKState::wait_thread_function(const MemState &mem) {
      }
  }
  
@@ -188,7 +188,7 @@ diff --git a/vita3k/renderer/src/vulkan/context.cpp b/vita3k/renderer/src/vulkan
  void set_context(VKContext &context, MemState &mem, VKRenderTarget *rt, const FeatureState &features) {
      context.render_target = rt;
      context.scene_timestamp++;
-@@ -167,6 +209,9 @@
+@@ -170,6 +212,9 @@ void set_context(VKContext &context, MemState &mem, VKRenderTarget *rt, const Fe
      VKState &state = context.state;
      state.surface_cache.set_render_target(rt);
  
@@ -197,9 +197,9 @@ diff --git a/vita3k/renderer/src/vulkan/context.cpp b/vita3k/renderer/src/vulkan
 +#endif
      context.start_recording(true);
  
-     bool force_load = context.record.depth_stencil_surface.force_load;
-@@ -449,7 +494,12 @@
-     }
+     if (features.use_mask_bit) {
+@@ -623,7 +668,12 @@ void VKContext::stop_recording(const SceGxmNotification &notif1, const SceGxmNot
+     resolve_visibility_queries();
  
      ColorSurfaceCacheInfo *surface_info = nullptr;
 +#ifdef CHIMERA
@@ -211,9 +211,9 @@ diff --git a/vita3k/renderer/src/vulkan/context.cpp b/vita3k/renderer/src/vulkan
          surface_info = state.surface_cache.perform_surface_sync();
  
      prerender_cmd.end();
-@@ -482,6 +532,20 @@
-     cmdbuffers_to_submit.clear();
-     state.frame().rendered_fences.push_back(fence);
+@@ -663,6 +713,20 @@ void VKContext::stop_recording(const SceGxmNotification &notif1, const SceGxmNot
+         pending_submissions.push_back({ fence, ring_heads() });
+     info_blocks_stale = true;
  
 +#ifdef CHIMERA
 +    if (!state.features.enable_memory_mapping) {
@@ -235,7 +235,7 @@ diff --git a/vita3k/renderer/src/vulkan/context.cpp b/vita3k/renderer/src/vulkan
 diff --git a/vita3k/renderer/src/vulkan/creation.cpp b/vita3k/renderer/src/vulkan/creation.cpp
 --- a/vita3k/renderer/src/vulkan/creation.cpp
 +++ b/vita3k/renderer/src/vulkan/creation.cpp
-@@ -31,15 +31,54 @@
+@@ -31,15 +31,49 @@ namespace renderer::vulkan {
  VKContext::VKContext(VKState &state, MemState &mem)
      : state(state)
      , mem(mem)
@@ -262,11 +262,6 @@ diff --git a/vita3k/renderer/src/vulkan/creation.cpp b/vita3k/renderer/src/vulka
  
 +    make_objects();
 +
-+    if (state.features.enable_memory_mapping) {
-+        // also initialize the gpu wait thread
-+        gpu_request_wait_thread = std::thread(&VKContext::wait_thread_function, this, std::ref(mem));
-+    }
-+
 +    // default values for the viewport and scissors
 +    viewport = vk::Viewport{
 +        .x = 0.f,
@@ -290,17 +285,7 @@ diff --git a/vita3k/renderer/src/vulkan/creation.cpp b/vita3k/renderer/src/vulka
      // specify the alignment
      // for the index buffer, we only have 16 or 32bit types
      index_stream_ring_buffer.alignment = sizeof(uint32_t);
-@@ -56,9 +95,6 @@
-     if (state.features.enable_memory_mapping) {
-         // use the default buffer
-         std::fill_n(vertex_stream_buffers, SCE_GXM_MAX_VERTEX_STREAMS, state.default_buffer.buffer);
--
--        // also initialize the gpu wait thread
--        gpu_request_wait_thread = std::thread(&VKContext::wait_thread_function, this, std::ref(mem));
-     } else {
-         // these are not needed when using memory mapping
-         vertex_stream_ring_buffer.create();
-@@ -72,20 +108,6 @@
+@@ -85,20 +119,6 @@ VKContext::VKContext(VKState &state, MemState &mem)
      vertex_info_uniform_buffer.create();
      fragment_info_uniform_buffer.create();
  
@@ -321,17 +306,17 @@ diff --git a/vita3k/renderer/src/vulkan/creation.cpp b/vita3k/renderer/src/vulka
      // allocate descriptor pools
      {
          const uint32_t nb_descriptor = state.features.enable_memory_mapping ? 2U : 4U;
-@@ -150,6 +172,9 @@
+@@ -163,6 +183,9 @@ VKContext::VKContext(VKState &state, MemState &mem)
  }
  
  VKContext::~VKContext() {
 +#ifdef CHIMERA
 +    live_contexts().erase(this);
 +#endif
-     if (gpu_request_wait_thread.joinable())
-         gpu_request_wait_thread.join();
- 
-@@ -168,17 +193,39 @@
+     std::erase(state.contexts, this);
+     for (auto pool : visibility_query_pools)
+         state.device.destroy(pool);
+@@ -183,17 +206,39 @@ VKRenderTarget::VKRenderTarget(VKState &state, const SceGxmRenderTargetParams &p
      width = static_cast<uint32_t>(params.width * state.res_multiplier);
      height = static_cast<uint32_t>(params.height * state.res_multiplier);
  
@@ -362,11 +347,11 @@ diff --git a/vita3k/renderer/src/vulkan/creation.cpp b/vita3k/renderer/src/vulka
 +void VKRenderTarget::make_objects(VKState &state) {
 +    device = state.device;
 +
-     vk::ImageUsageFlags color_usage = vk::ImageUsageFlagBits::eColorAttachment;
+     vk::ImageUsageFlags color_usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eInputAttachment;
      if (state.features.support_shader_interlock)
          color_usage |= vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eStorage;
      else
-         color_usage |= vk::ImageUsageFlagBits::eInputAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
+         color_usage |= vk::ImageUsageFlagBits::eTransientAttachment;
      color.init_image(color_usage);
 -    if (params.multisampleMode == SCE_GXM_MULTISAMPLE_4X) {
 -        // the depth buffer may need to be 4x bigger if we use a texture without downscale
@@ -376,9 +361,9 @@ diff --git a/vita3k/renderer/src/vulkan/creation.cpp b/vita3k/renderer/src/vulka
  
      depthstencil.init_image(vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eTransientAttachment);
  
-@@ -190,12 +237,6 @@
-     depthstencil.transition_to_discard(cmd_buffer, vkutil::ImageLayout::DepthStencilAttachment, vkutil::ds_subresource_range);
-     vkutil::end_single_time_command(state.device, state.general_queue, state.general_command_pool, cmd_buffer);
+@@ -222,12 +267,6 @@ VKRenderTarget::VKRenderTarget(VKState &state, const SceGxmRenderTargetParams &p
+         vkutil::end_single_time_command(state.device, state.general_queue, state.general_command_pool, cmd_buffer);
+     }
  
 -    constexpr uint16_t SCE_GXM_MAX_SCENES_PER_RENDERTARGET = 8;
 -    // hopefully this will always be enough
@@ -389,7 +374,7 @@ diff --git a/vita3k/renderer/src/vulkan/creation.cpp b/vita3k/renderer/src/vulka
      vk::FenceCreateInfo fence_info{};
      for (int i = 0; i < fences.size(); i++)
          fences[i] = state.device.createFence(fence_info);
-@@ -203,21 +244,123 @@
+@@ -235,22 +274,133 @@ VKRenderTarget::VKRenderTarget(VKState &state, const SceGxmRenderTargetParams &p
      for (int i = 0; i < MAX_FRAMES_RENDERING; i++) {
          vk::CommandBufferAllocateInfo buffer_info{
              .commandPool = state.frames[i].render_pool,
@@ -405,6 +390,7 @@ diff --git a/vita3k/renderer/src/vulkan/creation.cpp b/vita3k/renderer/src/vulka
  }
  
  VKRenderTarget::~VKRenderTarget() {
+     device.destroy(mask_framebuffer);
 +#ifdef CHIMERA
 +    live_render_targets().erase(this);
 +#endif
@@ -447,10 +433,23 @@ diff --git a/vita3k/renderer/src/vulkan/creation.cpp b/vita3k/renderer/src/vulka
 +    vertex_info_uniform_buffer.destroy();
 +    fragment_info_uniform_buffer.destroy();
 +    std::fill_n(vertex_stream_buffers, SCE_GXM_MAX_VERTEX_STREAMS, vk::Buffer{});
++    // the submissions the rings waited on were the old device's: their fences are gone
++    // with it (the rings start empty again), and the info blocks are written afresh
++    pending_submissions.clear();
++    info_blocks_stale = true;
 +
++    // the queries of the scene in progress and the reduction pipeline were the old context's;
++    // the pipeline is made again by the next scene that resolves queries
++    visibility_queries.clear();
++    visibility_query_pools.clear();
++    visibility_sync_ranges.clear();
++    visibility_pipeline = nullptr;
++    visibility_pipeline_layout = nullptr;
++    visibility_descriptor_layout = nullptr;
++    visibility_shader = nullptr;
 +    for (auto &[addr, vb] : visibility_buffers) {
-+        vb.query_pool = nullptr;
 +        vb.gpu_buffer = nullptr;
++        vb.result_scenes.clear();
 +    }
 +
 +    global_descriptor_pool = nullptr;
@@ -485,19 +484,15 @@ diff --git a/vita3k/renderer/src/vulkan/creation.cpp b/vita3k/renderer/src/vulka
 +    make_objects();
 +
 +    for (auto &[addr, vb] : visibility_buffers) {
-+        vk::QueryPoolCreateInfo pool_info{
-+            .queryType = vk::QueryType::eOcclusion,
-+            .queryCount = vb.size
-+        };
-+        vb.query_pool = state.device.createQueryPool(pool_info);
 +        if (state.features.enable_memory_mapping)
 +            std::tie(vb.gpu_buffer, vb.buffer_offset) = state.get_matching_mapping(Ptr<void>(vb.address));
-+        vb.queries_used.assign(vb.queries_used.size(), false);
 +    }
-+    visibility_max_used_idx = -1;
 +}
 +
 +void VKRenderTarget::chimera_drop() {
++    mask_framebuffer = nullptr;
++    mask.destroy();
++    mask.layout = vkutil::ImageLayout::Undefined;
 +    color.destroy();
 +    color.layout = vkutil::ImageLayout::Undefined;
 +    depthstencil.destroy();
@@ -513,11 +508,11 @@ diff --git a/vita3k/renderer/src/vulkan/creation.cpp b/vita3k/renderer/src/vulka
 +
  bool create(VKState &state, std::unique_ptr<Context> &context, MemState &mem) {
      context = std::make_unique<VKContext>(state, mem);
-     return true;
+     // only a fully constructed context is registered, the destructor unregisters it
 diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulkan/renderer.cpp
 --- a/vita3k/renderer/src/vulkan/renderer.cpp
 +++ b/vita3k/renderer/src/vulkan/renderer.cpp
-@@ -942,6 +942,8 @@
+@@ -997,6 +997,8 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
      // chimera: the picture's image is not a storage image, and a core offers
      // no screen filter
      support_fsr = false;
@@ -525,8 +520,8 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
 +    chimera_context = this->renderer::State::frame->context_id();
  #else
      support_fsr &= static_cast<bool>(screen_renderer.surface_capabilities.supportedUsageFlags & vk::ImageUsageFlagBits::eStorage);
- #endif
-@@ -951,6 +953,11 @@
+     // The FSR storage shaders write rgba8; BGRA8 swapchain views are not format-compatible.
+@@ -1009,6 +1011,11 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
  
  void VKState::late_init(const Config &cfg, const std::string_view game_id, MemState &mem) {
      this->mem = &mem;
@@ -538,7 +533,7 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
  
      bool use_high_accuracy = cfg.current_config.high_accuracy;
  
-@@ -1009,23 +1016,43 @@
+@@ -1071,17 +1078,18 @@ void VKState::late_init(const Config &cfg, const std::string_view game_id, MemSt
          || std::string_view(physical_device_properties.deviceName).contains("NVIDIA");
  #endif
  
@@ -562,6 +557,7 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
      device.waitIdle();
  
      request_queue.abort();
+@@ -1096,6 +1104,27 @@ void VKState::cleanup() {
  
      context = nullptr;
  
@@ -570,7 +566,9 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
 +    gxp_ptr_map.clear();
 +    shaders_cache_hashs.clear();
 +    request_queue.reset();
++    frame_timestamp = 1;
 +    current_frame_idx = 1;
++    last_frame_waited = 0;
 +    last_scene_id = 0;
 +    shaders_count_compiled = 0;
 +    programs_count_pre_compiled = 0;
@@ -587,7 +585,7 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
      for (int i = 0; i < MAX_FRAMES_RENDERING; i++) {
          frames[i].rendered_fences.clear();
          for (auto &descriptor : frames[i].vert_descriptors)
-@@ -1103,16 +1130,62 @@
+@@ -1173,18 +1202,62 @@ void VKState::cleanup() {
  
      instance.destroy();
  
@@ -641,7 +639,9 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
 +    // every shader is made again, and would be listed a second time
      shaders_cache_hashs.clear();
 -    request_queue.reset();
+-    frame_timestamp = 1;
 -    current_frame_idx = 1;
+-    last_frame_waited = 0;
 -    last_scene_id = 0;
 -    shaders_count_compiled = 0;
 -    programs_count_pre_compiled = 0;
@@ -658,7 +658,7 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
  
  void VKState::render_frame(DisplayState &display, const GxmState &gxm, MemState &mem) {
      // we are displaying this frame, wait for a new one
-@@ -1188,7 +1261,9 @@
+@@ -1262,7 +1335,9 @@ void VKState::render_frame(DisplayState &display, const GxmState &gxm, MemState
  
          if (!surface_handle) {
              vkutil::Image &vita_surface = screen_renderer.vita_surface[screen_renderer.swapchain_image_idx];
@@ -672,7 +672,7 @@ diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulka
 diff --git a/vita3k/renderer/src/vulkan/surface_cache.cpp b/vita3k/renderer/src/vulkan/surface_cache.cpp
 --- a/vita3k/renderer/src/vulkan/surface_cache.cpp
 +++ b/vita3k/renderer/src/vulkan/surface_cache.cpp
-@@ -1195,13 +1195,30 @@
+@@ -1452,13 +1452,30 @@ bool VKSurfaceCache::check_for_surface(MemState &mem, Address source_address, Ca
  }
  
  ColorSurfaceCacheInfo *VKSurfaceCache::perform_surface_sync() {
@@ -703,27 +703,16 @@ diff --git a/vita3k/renderer/src/vulkan/surface_cache.cpp b/vita3k/renderer/src/
      VKContext *context = reinterpret_cast<VKContext *>(state.context);
      vk::CommandBuffer cmd_buffer = context->render_cmd;
  
-@@ -1251,14 +1268,17 @@
- 
-     vk::Buffer buffer;
-     uint32_t offset;
--    if (format_need_additional_memory(last_written_surface->format)) {
-+    if (to_own_buffer || format_need_additional_memory(last_written_surface->format)) {
+@@ -1513,7 +1530,7 @@ ColorSurfaceCacheInfo *VKSurfaceCache::perform_surface_sync() {
+     const uint32_t transfer_pixel_size = static_cast<uint32_t>(vk::blockSize(last_written_surface->texture.format));
+     const bool needs_copy_buffer = format_need_additional_memory(last_written_surface->format)
+         || surface_sync_needs_u4u4u4u4_repack(*last_written_surface);
+-    if (needs_copy_buffer) {
++    if (to_own_buffer || needs_copy_buffer) {
          if (!last_written_surface->copy_buffer)
              last_written_surface->copy_buffer = std::make_unique<vkutil::Buffer>();
  
-         vkutil::Buffer &copy_buffer = *last_written_surface->copy_buffer;
- 
-         if (!copy_buffer.buffer) {
--            copy_buffer.size = last_written_surface->stride_bytes * last_written_surface->original_height;
-+            // chimera: the image's bytes a pixel, not memory's - a three-byte
-+            // format is a four-byte image, and the copy writes four
-+            const uint32_t stride_pixels = (last_written_surface->stride_bytes * 8) / gxm::bits_per_pixel(last_written_surface->format);
-+            copy_buffer.size = static_cast<vk::DeviceSize>(stride_pixels) * texel_bytes * last_written_surface->original_height;
-             copy_buffer.init_buffer(vk::BufferUsageFlagBits::eTransferDst, vkutil::vma_mapped_alloc);
-         }
- 
-@@ -1345,6 +1365,33 @@
+@@ -1607,6 +1624,33 @@ static void swizzle_text_T(T *pixels, uint32_t nb_pixel, ColorSurfaceCacheInfo *
      }
  }
  
@@ -760,8 +749,8 @@ diff --git a/vita3k/renderer/src/vulkan/surface_cache.cpp b/vita3k/renderer/src/
 diff --git a/vita3k/renderer/src/vulkan/sync_state.cpp b/vita3k/renderer/src/vulkan/sync_state.cpp
 --- a/vita3k/renderer/src/vulkan/sync_state.cpp
 +++ b/vita3k/renderer/src/vulkan/sync_state.cpp
-@@ -220,7 +220,12 @@
-         context.visibility_buffers[buffer.address()] = { buffer.address(), nullptr, 0, static_cast<uint32_t>(stride / sizeof(uint32_t)), query_pool };
+@@ -214,7 +214,12 @@ void sync_visibility_buffer(VKContext &context, Ptr<uint32_t> buffer, uint32_t s
+         context.visibility_buffers[buffer.address()] = { buffer.address(), nullptr, 0, static_cast<uint32_t>(stride / sizeof(uint32_t)) };
          ite = context.visibility_buffers.find(buffer.address());
  
 -        std::tie(ite->second.gpu_buffer, ite->second.buffer_offset) = context.state.get_matching_mapping(buffer.cast<void>());
@@ -771,13 +760,13 @@ diff --git a/vita3k/renderer/src/vulkan/sync_state.cpp b/vita3k/renderer/src/vul
 +        if (context.state.features.enable_memory_mapping)
 +#endif
 +            std::tie(ite->second.gpu_buffer, ite->second.buffer_offset) = context.state.get_matching_mapping(buffer.cast<void>());
-         // the + 1 is to make computing the ranges easier in context.cpp
-         ite->second.queries_used.resize(ite->second.size + 1, false);
      }
+ 
+     context.current_visibility_buffer = &ite->second;
 diff --git a/vita3k/renderer/src/vulkan/texture.cpp b/vita3k/renderer/src/vulkan/texture.cpp
 --- a/vita3k/renderer/src/vulkan/texture.cpp
 +++ b/vita3k/renderer/src/vulkan/texture.cpp
-@@ -69,6 +69,10 @@
+@@ -69,6 +69,10 @@ void VKTextureCache::cleanup() {
  
      for (auto &staging : staging_buffers) {
          staging.buffer.destroy();
@@ -788,7 +777,7 @@ diff --git a/vita3k/renderer/src/vulkan/texture.cpp b/vita3k/renderer/src/vulkan
          staging.waiting_fence = nullptr;
          staging.scene_timestamp = ~0;
          staging.frame_timestamp = ~0;
-@@ -80,6 +84,23 @@
+@@ -80,6 +84,23 @@ void VKTextureCache::cleanup() {
      gxm_texture = nullptr;
      cmd_buffer = nullptr;
      is_texture_transfer_ready = false;
@@ -815,10 +804,10 @@ diff --git a/vita3k/renderer/src/vulkan/texture.cpp b/vita3k/renderer/src/vulkan
 diff --git a/vita3k/vkutil/include/vkutil/objects.h b/vita3k/vkutil/include/vkutil/objects.h
 --- a/vita3k/vkutil/include/vkutil/objects.h
 +++ b/vita3k/vkutil/include/vkutil/objects.h
-@@ -110,6 +110,12 @@
-     // any buffer alignment on vulkan is at most 256 on 99% of instances
-     uint32_t alignment = 256;
-     uint32_t data_offset = 0;
+@@ -147,6 +147,12 @@ public:
+         tail = std::max(tail, position);
+         std::erase_if(retired, [position](const auto &entry) { return position >= entry.second; });
+     }
 +    // chimera: every byte ever asked of this buffer, and how many it holds -
 +    // for telling when one scene asked for more than that (context.cpp)
 +    uint64_t total_allocated = 0;
@@ -828,7 +817,7 @@ diff --git a/vita3k/vkutil/include/vkutil/objects.h b/vita3k/vkutil/include/vkut
  
      explicit RingBuffer(vk::BufferUsageFlags usage, const size_t capacity);
      virtual ~RingBuffer() = default;
-@@ -130,6 +136,13 @@
+@@ -172,6 +178,16 @@ public:
      vk::Buffer handle() const {
          return buffer.buffer;
      }
@@ -836,7 +825,10 @@ diff --git a/vita3k/vkutil/include/vkutil/objects.h b/vita3k/vkutil/include/vkut
 +    // chimera: let go of the buffer, so that create() can make it again
 +    void destroy() {
 +        buffer.destroy();
-+        cursor = ~0;
++        for (auto &entry : retired)
++            entry.first.destroy();
++        retired.clear();
++        head = tail = base = 0;
 +        data_offset = 0;
 +    }
  };
@@ -845,7 +837,7 @@ diff --git a/vita3k/vkutil/include/vkutil/objects.h b/vita3k/vkutil/include/vkut
 diff --git a/vita3k/vkutil/include/vkutil/vkutil.h b/vita3k/vkutil/include/vkutil/vkutil.h
 --- a/vita3k/vkutil/include/vkutil/vkutil.h
 +++ b/vita3k/vkutil/include/vkutil/vkutil.h
-@@ -168,11 +168,26 @@
+@@ -168,11 +168,26 @@ static constexpr vma::AllocationCreateInfo vma_auto_alloc = {
      .usage = vma::MemoryUsage::eAuto
  };
  
@@ -875,7 +867,7 @@ diff --git a/vita3k/vkutil/include/vkutil/vkutil.h b/vita3k/vkutil/include/vkuti
 diff --git a/vita3k/vkutil/src/objects.cpp b/vita3k/vkutil/src/objects.cpp
 --- a/vita3k/vkutil/src/objects.cpp
 +++ b/vita3k/vkutil/src/objects.cpp
-@@ -165,6 +165,8 @@
+@@ -169,6 +169,8 @@ void Buffer::destroy() {
      if (buffer) {
          allocator.destroyBuffer(buffer, allocation);
          buffer = nullptr;
@@ -884,11 +876,11 @@ diff --git a/vita3k/vkutil/src/objects.cpp b/vita3k/vkutil/src/objects.cpp
      }
  }
  
-@@ -206,6 +208,7 @@
-         cursor = 0;
- 
-     data_offset = cursor;
+@@ -217,6 +219,7 @@ bool RingBuffer::allocate(uint32_t data_size, bool overwrite_when_full) {
+             data_size = capacity;
+         }
+     }
 +    total_allocated += data_size;
  
-     cursor += data_size;
- 
+     const auto place = [&]() {
+         uint64_t start = head;
