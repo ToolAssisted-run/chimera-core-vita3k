@@ -322,14 +322,15 @@ What runs with nothing provided, which is what CI runs:
 - what a system call costs the machine, and a sleeping thread waking on time;
 - states: a state saved and loaded before every frame, and a state saved in
   one process and carried on in another, both equal to one native run;
-- the declarations agree with what the core reads, and the check sees two
-  buttons swapped;
+- the declarations agree with what the core reads, Surface Sync is on when
+  it is not named, and the check sees two buttons swapped and Surface Sync
+  off by default, in the package or in the core;
 - settings reach the machine; turbo leaves the machine the same;
 - Internal Resolution: 2x and 4x are drawn, not stretched; a value that is
   not one of the four is refused;
 - a package with no licence, or with a file that is not one, is refused;
 - the package in `chimera-run`: a movie, the refusal to start with no GPU,
-  and Internal Resolution;
+  Internal Resolution, and Surface Sync (on, off, and on when not named);
 - the negative controls: the CPU clock, the start date, input one frame
   late, one sound sample dropped and surface sync off must each change the
   result.

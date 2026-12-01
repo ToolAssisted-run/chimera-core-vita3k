@@ -15,9 +15,11 @@
  * the machine after the last frame, --state starts from one, so another
  * process carries on where the first stopped. Frames are numbered by the
  * machine's own count; a run started from a state first prints the picture
- * it was loaded with ("loaded frame F ..."). --no-surface-sync leaves what the
- * GPU draws on the GPU, where no state can hold it: the negative control for
- * the state legs.
+ * it was loaded with ("loaded frame F ..."). The Surface Sync setting is
+ * not named, so the core's own value for that is what runs: on, and a state
+ * holds every picture. --no-surface-sync names it "off", and what the GPU
+ * draws stays on the GPU, where no state can hold it: the negative control
+ * for the state legs.
  *
  * --input FILE drives the controls: lines "F MASK A0 A1 ... A13" (blank and
  * # lines ignored) give the packed button mask and every axis, in the
@@ -238,8 +240,9 @@ static int harness_savedata_out(const struct harness_core *c, const char *dir)
 /* The settings object both flavours read, as the frontend would mount it. */
 static void harness_settings(const struct harness_opts *o, char *buf, size_t n)
 {
-	int k = snprintf(buf, n, "{\"cpu_mhz\": \"%" PRIu64 "\", \"rtc_start\": \"%" PRIu64 "\", \"no_surface_sync\": \"%d\", \"free_hle_calls\": \"%d\"",
-		o->cpu_mhz, o->rtc_start, o->no_surface_sync, o->free_hle_calls);
+	int k = snprintf(buf, n, "{\"cpu_mhz\": \"%" PRIu64 "\", \"rtc_start\": \"%" PRIu64 "\", \"free_hle_calls\": \"%d\"",
+		o->cpu_mhz, o->rtc_start, o->free_hle_calls);
+	if (o->no_surface_sync) k += snprintf(buf + k, n - k, ", \"surface_sync\": \"off\"");
 	if (o->language) k += snprintf(buf + k, n - k, ", \"language\": \"%s\"", o->language);
 	if (o->enter_button) k += snprintf(buf + k, n - k, ", \"enter_button\": \"%s\"", o->enter_button);
 	if (o->ngs) k += snprintf(buf + k, n - k, ", \"ngs\": \"%s\"", o->ngs);

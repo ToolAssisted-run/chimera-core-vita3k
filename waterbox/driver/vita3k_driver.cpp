@@ -283,9 +283,9 @@ bool boot(const std::string &host_name, const Options &options, BridgeFrame &fra
     // Nothing the host's state decides may reach the picture: no shader
     // notices (they depend on what is cached), no compiling on worker threads,
     // no shader cache, no swap interval. The log keeps warnings only. Surface
-    // sync writes every finished scene back to the machine's memory, as the
-    // Vita's GPU does: a state then holds the pictures, and the renderer,
-    // rebuilt after a load, finds them there.
+    // sync, unless the setting turns it off, writes every finished scene back to
+    // the machine's memory, as the Vita's GPU does: a state then holds the
+    // pictures, and the renderer, rebuilt after a load, finds them there.
     cfg.v_sync = false;
     // Vulkan's ways of handing the game's memory to the device directly all
     // rest on the device and the machine sharing pages, which a sandbox's
@@ -299,7 +299,7 @@ bool boot(const std::string &host_name, const Options &options, BridgeFrame &fra
     cfg.async_pipeline_compilation = false;
     cfg.shader_cache = false;
     cfg.log_level = 3;
-    cfg.disable_surface_sync = options.no_surface_sync;
+    cfg.disable_surface_sync = !options.surface_sync;
     cfg.resolution_multiplier = static_cast<float>(options.resolution_scale);
     cfg.high_accuracy = options.high_accuracy;
     // the system parameters games read (sceAppUtilSystemParamGetInt)

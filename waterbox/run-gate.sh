@@ -280,6 +280,20 @@ if ! python3 "$here/tests/check-declaration.py" "$work/decl-neg" >/dev/null; the
 else
 	fail "the declaration check passes Cross and Circle swapped"
 fi
+# Surface Sync on when not named: a package that declares off is refused, and
+# so is a core that takes "not named" as off.
+cp "$here/driver/wbx-entry.cpp" "$work/decl-neg/driver/"
+sed '/"name": "surface_sync"/,/"default"/ s/"default": "on"/"default": "off"/' "$here/waterbox.config" >"$work/decl-neg/waterbox.config"
+python3 "$here/tests/check-declaration.py" "$work/decl-neg" >"$work/decl-neg-off.txt"; rd=$?
+cp "$here/waterbox.config" "$work/decl-neg/"
+sed 's/surface_sync = sync != "off"/surface_sync = sync == "on"/' "$here/driver/wbx-entry.cpp" >"$work/decl-neg/driver/wbx-entry.cpp"
+python3 "$here/tests/check-declaration.py" "$work/decl-neg" >"$work/decl-neg-core.txt"; rc=$?
+if [ "$rd" != 0 ] && grep -q "surface_sync: the declared default is off" "$work/decl-neg-off.txt" \
+	&& [ "$rc" != 0 ] && grep -q "surface_sync: wbx-entry.cpp" "$work/decl-neg-core.txt"; then
+	pass "the declaration check refuses Surface Sync off by default, in the package and in the core"
+else
+	fail "the declaration check passes Surface Sync off by default (exit $rd for the package, $rc for the core)"
+fi
 
 # Settings reach the machine: InputTest's first line is the language and
 # enter button it was given (the Vita's own values).
@@ -411,6 +425,30 @@ if [ -x "$engine" ] && [ -f "$pkg" ]; then
 		pass "Internal Resolution 2x in chimera-run: the frontend is handed the drawn picture - ${verdict%%:*}"
 	else
 		fail "Internal Resolution 2x in chimera-run (exit $r): $verdict; see build/gate/engine-2x.out"
+	fi
+	# The Surface Sync setting through the engine (chimera#662): on, StillTest's
+	# picture is written into the Vita's memory, so that memory after 60 frames
+	# is not what it is with the setting off; and a project that does not name
+	# the setting gets on, the package's default (the engine fills it in, so
+	# the core's own value for that is StillTest's test below). The Vita's own memory is
+	# compared (a fingerprint of every 64 KiB), not a whole state: a state also
+	# holds the settings' text, and differs even when nothing reads it.
+	for v in on off default; do
+		case "$v" in default) s='{"renderer":"opengl-hw"}' ;; *) s="{\"renderer\":\"opengl-hw\",\"surface_sync\":\"$v\"}" ;; esac
+		rm -f "$work/sync-$v.mem"
+		crun_game "$pkg" "$apps/stilltest.vpk" "$work/engine.movie" --gpu --settings "$s" --frames 60 \
+			--dump Memory="$work/sync-$v.mem" >"$work/engine-sync-$v.out" 2>&1
+		echo $? >"$work/engine-sync-$v.rc"
+	done
+	rcs="$(cat "$work/engine-sync-on.rc") $(cat "$work/engine-sync-off.rc") $(cat "$work/engine-sync-default.rc")"
+	if [ "$rcs" != "0 0 0" ] || [ ! -s "$work/sync-on.mem" ] || [ ! -s "$work/sync-off.mem" ] || [ ! -s "$work/sync-default.mem" ]; then
+		fail "Surface Sync in chimera-run: a run failed or gave no memory (exit $rcs); see build/gate/engine-sync-*.out"
+	elif cmp -s "$work/sync-on.mem" "$work/sync-off.mem"; then
+		fail "Surface Sync in chimera-run: the Vita's memory is the same with it on and off - the setting does not reach the machine"
+	elif ! cmp -s "$work/sync-on.mem" "$work/sync-default.mem" || cmp -s "$work/sync-off.mem" "$work/sync-default.mem"; then
+		fail "Surface Sync in chimera-run: a project that does not name it does not leave the memory that on leaves - $(cmp "$work/sync-on.mem" "$work/sync-default.mem" | head -1)"
+	else
+		pass "Surface Sync in chimera-run: StillTest's picture is in the Vita's memory with it on and not with it off ($(cmp -l "$work/sync-on.mem" "$work/sync-off.mem" | wc -l) bytes of the fingerprints differ), and a project that does not name it gets on"
 	fi
 else
 	skip "the package in chimera-run: no $engine or package"
@@ -697,7 +735,9 @@ fi
 # keeps it on screen without drawing again (ThreadTest draws every frame anew,
 # and each frame's picture is shown in the frame it is drawn, so none of its
 # pictures lives across a load). With a load before every frame the picture
-# must stay with surface sync, and must be lost without it.
+# must stay with surface sync, and must be lost without it. The harness does
+# not name the setting unless told off, so the first two runs also show that
+# the core has it on when it is not named.
 rs=$(sandboxed stilltest stilltest.vpk 100)
 grep '^frame' "$work/stilltest.out" >"$work/stilltest.want"
 r=$(sandboxed stilltest-rerecord stilltest.vpk 100 --rerecord)

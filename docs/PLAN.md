@@ -321,8 +321,9 @@ constructors and destructors keep.
   every picture, the rebuilt renderer finds them there, and both state legs
   match native exactly. It costs nothing measurable on homebrew (ThreadTest
   120 frames in 3.5 s either way) and changes no picture of an unbroken run.
-  The core turns it on for the machine; the setting `no_surface_sync` exists
-  only for the gate's negative control.
+  The core turned it on for every game, and a hidden setting turned it off
+  for the test script only. Since 2026-11-30 it is a setting the user has, still
+  on unless turned off ("Surface Sync is a setting", at the end).
 - What it does not cover: Vita3K's GL backend refuses surface sync at a
   non-integer resolution multiplier, and the core runs at 1x. Speed with
   surface sync on a real game is unmeasured (M6).
@@ -1037,3 +1038,108 @@ of 2026-11-19 (the old Vita3K) fails the same way, so it is not from this
 move and is followed apart. The skip is its 2x Vulkan run, which needs the
 Vulkan validation layers. Without the games (as on CI): 60 passed, 0 failed,
 9 skipped. Not tried: Gravity Rush, the game of the report.
+
+## Surface Sync is a setting (user-decided, 2026-11-30, chimera#662)
+
+Gravity Rush draws wrongly in the core (OpenGL flickers between colours,
+Vulkan is too dark). The reporter's standalone Vita3K draws it right with
+"Disable Surface Sync" set to Off. The owner decided to add Vita3K's
+surface sync setting to the core. That is all that was decided: the default
+below was not.
+
+**What the core did.** It set `disable_surface_sync` to false for every game,
+so surface sync was always on. Vita3K's default at c7a3caf5 is the opposite
+(`disable-surface-sync` is true in config.h). But the reporter's standalone,
+with the option set to Off, also had surface sync on. So the core already had
+the value that draws the game right there, and surface sync being off cannot
+be what is wrong in the core. The setting is not shown to fix the report.
+
+**What else differs.** Under Vulkan, standalone Vita3K maps the game's memory
+to the graphics card (`memory-mapping`, "double-buffer" by default), and its
+surface sync works only with that. The core has no memory mapping: it writes
+each finished scene back by code of its own (patch 0013). Read in the code,
+not seen in a game, two things differ without the mapping:
+
+- a game's visibility tests are off, whatever this setting says;
+- a transfer (a copy the game asks the graphics chip for) reads the Vita's
+  memory. Standalone can read the card's picture instead, when its surface
+  sync is on. In the core the memory holds that picture only with `on`; with
+  `off` the copy is of older bytes.
+
+Whether the first one makes Gravity Rush dark was not tested. Neither explains
+the flicker under OpenGL, which has no such mapping.
+
+**The setting.** `surface_sync`, `on` (the default) or `off`, is the opposite
+of Vita3K's option. Its effect:
+
+- on, every scene is written to the Vita's memory, so a state holds the
+  pictures;
+- off, a picture drawn once and not drawn again is lost when a state is
+  loaded, which includes rewinding, seeking and loading a branch. StillTest,
+  with a load before every frame, loses it in 10 of 10 frames. The renderer
+  is still rebuilt after a load, which is what
+  `video.gpuStatesSurviveTheContext` declares.
+
+**The default stays `on`**, although Vita3K's own is off. `off` would change
+every existing project, none of which names the setting, and would lose
+pictures on state loads. So a project that does not name the setting runs as
+it did before.
+
+The engine gives the core the package's default when a project does not name
+the setting. The core's own runners name it only for `--no-surface-sync`, so
+their other runs use the core's own value for "not named", which is also on.
+
+**Measured** on jaffanator01 (llvmpipe and lavapipe, which draw on the
+processor, not a real card), `on` against `off` in the sandbox, every frame:
+Alien Shooter 600 frames, Alien Breed 1,500, Fruit Ninja 3,000 and Geometry
+Wars 3 4,200. With each renderer the time, sound, input reads and pictures
+are the same in every frame. Alien Shooter with a state saved and loaded
+before every frame is also the same as a straight run, with `on` and with
+`off`, on both renderers. These runs named the value each time. They were
+made on 2026-11-30 with the build whose package is 942d59aa, from before the
+default was settled; what a named value does has not changed since. The Vita's memory was not compared in the games;
+in StillTest it differs, which is how the test below sees the setting.
+
+**Tests.** Three, because "not named" is decided in two places:
+
+- `check-declaration.py` checks that the declared default is on and that the
+  core turns it on when it is not named. The script also gives it a package
+  that declares `off`, then a core that takes "not named" as off, and expects
+  a refusal of each.
+- StillTest through `chimera-run` with `on`, `off` and nothing named compares
+  the Vita's memory: `on` must differ from `off`, and nothing named must equal
+  `on` and differ from `off`. Whole states are not compared, because a state
+  also holds the settings' text. This sees the package's default only.
+- StillTest with a load before every frame, not naming the setting, must keep
+  its picture (OpenGL and Vulkan). This sees the core's own value.
+
+Broken on purpose, one at a time, with the core or package built each time:
+
+- the driver always leaves surface sync on: the `chimera-run` test fails
+  ("the Vita's memory is the same with it on and off"), and so do both
+  StillTest state tests, whose `off` run no longer loses the picture;
+- the core takes "not named" as off: `check-declaration.py` fails, and both
+  StillTest state tests lose the picture in 10 of 10 frames. The
+  `chimera-run` test passes, because the engine names the setting;
+- the package declares `off`: `check-declaration.py` and the `chimera-run`
+  test fail. The state tests pass, because they do not use the package.
+
+All of them pass on the right code, and every file under `waterbox` had its
+sha1 from before the breaks when the last run started. An early version of
+the `chimera-run` test asked for a state after frame 60 of a 60-frame run.
+Frames are counted from 0, so none was written and the test failed.
+
+The whole test script, builds included, with four games and both firmware
+files: 74 passed, 0 failed, 2 skipped (both Dead or Alive 5 Plus, whose game
+was not given). Chimera's package tests: 26 passed, 0 failed. Before that
+they had refused the Norwegian text, which had an ending on the name Vita3K;
+it was reworded. The guest was built with GCC 14.2, except for its FFmpeg,
+OpenSSL and zlib, which were built against a miniBox toolchain folder made
+with GCC 13.3. The `chimera-run` used (sha1 76731b83) is dated 2026-11-22.
+Its checkout says a0b446f8, but 179 files there differ from that commit, so
+which Chimera it is built from is not known.
+
+**Not proved**: anything about Gravity Rush, which is not among the games we
+have. Neither value was tried with it, nor on a real graphics card. Dead or
+Alive 5 Plus was not run, and a state load was compared in no game but Alien
+Shooter.

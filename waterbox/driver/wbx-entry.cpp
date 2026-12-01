@@ -250,7 +250,6 @@ ECL_EXPORT int Init(void) {
     options.resolution_scale = g_scale;
     options.cpu_mhz = json_number(settings, "cpu_mhz");
     options.rtc_start = json_number(settings, "rtc_start");
-    options.no_surface_sync = json_number(settings, "no_surface_sync") != 0;
     options.free_hle_calls = json_number(settings, "free_hle_calls") != 0;
     const std::string language = json_string(settings, "language");
     if (!language.empty()) {
@@ -278,6 +277,14 @@ ECL_EXPORT int Init(void) {
         return 0;
     }
     options.high_accuracy = accuracy == "high";
+    // Vita3K's surface sync (its "Disable Surface Sync" unticked): on, as the
+    // core always had it, unless the setting says "off"
+    const std::string sync = json_string(settings, "surface_sync");
+    if (!sync.empty() && sync != "on" && sync != "off") {
+        g_error = std::string("error.bad_surface_sync" TEXT_ARG) + sync;
+        return 0;
+    }
+    options.surface_sync = sync != "off";
     const std::string ngs = json_string(settings, "ngs");
     if (!ngs.empty()) {
         if (ngs != "on" && ngs != "off") {
@@ -298,7 +305,8 @@ ECL_EXPORT int Init(void) {
 
 // Turbo (the frontend's fast-forward and seeks): off, a present is not read
 // back. Nothing else changes: the GPU still draws, because what it draws is
-// written to the machine's memory (surface sync) and so is part of it.
+// written to the machine's memory (unless the Surface Sync setting is off)
+// and so is part of it.
 ECL_EXPORT void SetRenderingEnabled(int on) {
     chimera_vita3k::set_rendering(on != 0);
 }

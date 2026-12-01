@@ -146,7 +146,7 @@ int main(int argc, char **argv)
 	memreader nr = { (const uint8_t *)vfsname, strlen(vfsname), 0 };
 	wbx_mount_file(g_host, "rom.name", mem_reader, (uintptr_t)&nr, false, &r);
 	if (r.error_message[0]) { fprintf(stderr, "mount rom.name: %s\n", r.error_message); return 1; }
-	static char settings[256];
+	static char settings[512];
 	harness_settings(&o, settings, sizeof settings);
 	memreader sr = { (const uint8_t *)settings, strlen(settings), 0 };
 	wbx_mount_file(g_host, "settings", mem_reader, (uintptr_t)&sr, false, &r);

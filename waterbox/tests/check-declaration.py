@@ -4,7 +4,8 @@ order, are the ones vita3k_driver.h maps; its renderer defaults to an "-hw"
 one, so a frontend hands it the GPU it cannot run without; its firmware ids are the files
 wbx-entry.cpp opens; its language options are wbx-entry.cpp's, in the
 Vita's own order; every setting it declares is one the core or the engine
-reads; and the keybinds name the declared controller and only its controls.
+reads; Surface Sync is on when it is not named, in the package and in the
+core; and the keybinds name the declared controller and only its controls.
 
   check-declaration.py <waterbox dir>     exit 1 on any mismatch
 SPDX-License-Identifier: MIT
@@ -53,6 +54,16 @@ def main():
     for s in cfg["settings"]:
         if s["name"] not in used_by_engine and '"%s"' % s["name"] not in entry:
             bad.append("setting %s: declared, read by nothing" % s["name"])
+
+    # Surface Sync (chimera#662): on when a project does not name it, in the
+    # package and in both places of the core that decide it
+    sync = next((s for s in cfg["settings"] if s["name"] == "surface_sync"), {})
+    if sync.get("default") != "on":
+        bad.append("surface_sync: the declared default is %s, not on" % sync.get("default"))
+    if "bool surface_sync = true;" not in header:
+        bad.append("surface_sync: vita3k_driver.h does not start with it on")
+    if 'options.surface_sync = sync != "off";' not in entry:
+        bad.append("surface_sync: wbx-entry.cpp does not turn it on when it is not named")
     langs = re.search(r"LANGUAGES\[\] = \{(.*?)\};", entry, re.S).group(1)
     core_langs = re.findall(r'"([a-z-]+)"', langs)
     decl_langs = next(s for s in cfg["settings"] if s["name"] == "language")["options"]

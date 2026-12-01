@@ -84,7 +84,7 @@ int main(int argc, char **argv) {
         perror(o.app);
         return 4;
     }
-    char settings[256];
+    char settings[512];
     harness_settings(&o, settings, sizeof settings);
     const std::string work = o.work;
     if (!write_file(work + "/rom.name", app) || !write_file(work + "/settings", settings)) {

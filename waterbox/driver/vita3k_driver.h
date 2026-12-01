@@ -20,9 +20,12 @@ struct Options {
     // Vita3K's "Enable NGS Support": off, every NGS call answers at once
     // having done nothing, and a game that mixes with NGS is silent
     bool ngs = true;
-    // the gate's negative control: the GPU's pictures stay on the GPU, and a
-    // state cannot hold them
-    bool no_surface_sync = false;
+    // Vita3K's surface sync (the Surface Sync setting; Vita3K's own "Disable
+    // Surface Sync" option, the other way round). On, every scene the GPU
+    // finishes is written back to the machine's memory, so a state holds the
+    // pictures. Off, which is Vita3K's own default, they stay on the GPU, and
+    // a picture drawn once and not drawn again is lost by a state load.
+    bool surface_sync = true;
     // how many times the Vita's 960x544 the GPU draws at (Vita3K's
     // resolution multiplier; its OpenGL renderer takes whole numbers)
     int resolution_scale = 1;
