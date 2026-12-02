@@ -1131,7 +1131,7 @@ Frames are counted from 0, so none was written and the test failed.
 
 The whole test script, builds included, with four games and both firmware
 files: 74 passed, 0 failed, 2 skipped (both Dead or Alive 5 Plus, whose game
-was not given). Chimera's package tests: 26 passed, 0 failed. Before that
+was not given). Chimera's package tests: 25 passed, 0 failed. Before that
 they had refused the Norwegian text, which had an ending on the name Vita3K;
 it was reworded. The guest was built with GCC 14.2, except for its FFmpeg,
 OpenSSL and zlib, which were built against a miniBox toolchain folder made
@@ -1202,7 +1202,7 @@ files in build/content:
   put back to 1.0 fails the test, and so does one with the right stick's.
 - The test script: 75 passed, 0 failed, 2 skipped (both Dead or Alive 5
   Plus, whose game was not given). Before the change it was 74 passed, 0
-  failed, 2 skipped. Chimera's package tests: 26 passed, 0 failed.
+  failed, 2 skipped. Chimera's package tests: 25 passed, 0 failed.
 
 **Not proved**: Gravity Rush itself, which is not among our games; a real
 gamepad (the values a pad gives are worked out as Chimera's code does it,
