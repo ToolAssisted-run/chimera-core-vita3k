@@ -450,6 +450,25 @@ if [ -x "$engine" ] && [ -f "$pkg" ]; then
 	else
 		pass "Surface Sync in chimera-run: StillTest's picture is in the Vita's memory with it on and not with it off ($(cmp -l "$work/sync-on.mem" "$work/sync-off.mem" | wc -l) bytes of the fingerprints differ), and a project that does not name it gets on"
 	fi
+	# A gamepad's sticks with the package's own bindings (chimera#720): each
+	# stick pushed up, down, left and right in turn, made into the core's axes
+	# the way Chimera does it with a pad (tests/pad-sticks.py), recorded as a
+	# movie and played to InputTest, which writes down what the Vita reads.
+	# Each push must reach the Vita the way the pad was pushed, and the movie
+	# must hold up as positive, as every movie made before holds it.
+	sticks="$work/sticks-script.txt"
+	sframes=$(python3 "$here/tests/pad-sticks.py" gen "$pkg" "$sticks")
+	python3 "$oracle" movie "$sticks" "$sframes" "$work/sticks.movie"
+	rm -rf "$work/sticks-sd"
+	crun_game "$pkg" "$apps/inputtest.vpk" "$work/sticks.movie" --gpu --settings '{"renderer":"opengl-hw"}' \
+		--export-savedata "$work/sticks-sd" >"$work/engine-sticks.out" 2>&1
+	r=$?
+	verdict=$(python3 "$here/tests/pad-sticks.py" check "$sticks" "$work/sticks-sd/data/inputtest/input.txt" 2>&1 | tail -1)
+	if [ "$r" = 0 ] && python3 "$here/tests/pad-sticks.py" check "$sticks" "$work/sticks-sd/data/inputtest/input.txt" >/dev/null 2>&1; then
+		pass "a gamepad's sticks with the package's bindings in chimera-run: $verdict"
+	else
+		fail "a gamepad's sticks with the package's bindings in chimera-run (exit $r): $verdict; see build/gate/engine-sticks.out"
+	fi
 else
 	skip "the package in chimera-run: no $engine or package"
 fi

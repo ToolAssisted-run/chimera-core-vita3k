@@ -1143,3 +1143,67 @@ which Chimera it is built from is not known.
 have. Neither value was tried with it, nor on a real graphics card. Dead or
 Alive 5 Plus was not run, and a state load was compared in no game but Alien
 Shooter.
+
+## A pad's stick pushed up is up on the Vita (2026-12-02, Chimera issue 720)
+
+Gravity Rush walked backwards when the left stick of a gamepad was pushed up,
+and forwards when it was pulled down. The right stick was reversed the same
+way. The owner's decision was "Investigate and fix" (user-decided,
+2026-12-02); how it is fixed was chosen in this round.
+
+**Why.** Chimera hands a core a gamepad's sticks as SDL reads them: a y axis
+is negative upwards. This core declares its sticks with up and right
+positive (waterbox.config), and the driver turns that into the Vita's
+units, where 0 is up (`stick(-axes[1])`). The default bindings multiplied
+both sticks' up and down by 1, so a pad pushed up recorded about -128, which
+the core takes, as declared, as down. The machine was right; the bindings
+were wrong.
+
+**The change.** Both sticks' y bindings multiply by -1. The machine is not
+changed:
+
+- a movie made before plays exactly as it did: the core reads the same
+  value the same way;
+- the value a movie records keeps its meaning: up is positive, as the
+  declaration says. A pad pushed up now records +127, and the Vita reads 1
+  (the declared range ends at 127, so full up reads 1, not 0; full down
+  reads 255);
+- an earlier movie made with a pad holds what the pad sent then, reversed:
+  it still plays as recorded, since the game moved the way the values say;
+- a person who changed a stick's y binding keeps their own (Chimera keeps a
+  binding that differs from the package's), so it stays reversed until they
+  press Flip Axis;
+- a key bound to a stick's "positive" side now pushes it down, since
+  Chimera applies the multiplier to keys too. No key is bound by default.
+
+The other way - declaring the sticks with down positive, as SDL has them -
+would have turned every stick in every existing movie upside down.
+
+**The test.** `tests/pad-sticks.py` works out, as Chimera does
+(gamepads.cpp, bindings.cpp `analogValue`), what the package's own default
+bindings make of a pad's two sticks pushed all the way up, down, left and
+right, 20 frames each. The movie of that goes through `chimera-run` with
+the package to InputTest, which writes down what the Vita read. Every push
+must reach the Vita the way the pad was pushed, and the movie must record
+up as positive.
+
+**Measured** on jaffanator01 (GCC 14.2; Mesa's llvmpipe and lavapipe, which
+draw on the processor, not a real card), with the games and both firmware
+files in build/content:
+
+- The package of origin/main (2ae35ea), before the change: a pad pushed up
+  on either stick recorded -128 and InputTest read 255, down. The new test
+  fails on it. ctrl_sample, the Vita SDK's pad readout, shows
+  "Stick:[128:255]" with the left stick pushed up.
+- With the change: every push reads the way the pad was pushed. Up
+  records +127 and reads 1, down -128 and 255, left -128 and 0, right +127
+  and 255, on both sticks. ctrl_sample shows "Stick:[128:  1]".
+- Broken on purpose: a copy of the package with the left stick's y binding
+  put back to 1.0 fails the test, and so does one with the right stick's.
+- The test script: 75 passed, 0 failed, 2 skipped (both Dead or Alive 5
+  Plus, whose game was not given). Before the change it was 74 passed, 0
+  failed, 2 skipped. Chimera's package tests: 26 passed, 0 failed.
+
+**Not proved**: Gravity Rush itself, which is not among our games; a real
+gamepad (the values a pad gives are worked out as Chimera's code does it,
+not read from a pad); Windows.

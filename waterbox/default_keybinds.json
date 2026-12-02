@@ -3,7 +3,8 @@
     "The Vita on the keyboard and the first pad: the face buttons where a PlayStation pad has them",
     "(Cross bottom, Circle right), the D-pad on the arrows, both sticks on the pad's sticks, and the front panel",
     "under the mouse: its left button touches where the pointer is on the picture. The rear panel and the",
-    "motion sensors are left unbound."
+    "motion sensors are left unbound. A pad reads its sticks' up as negative and the core takes up as",
+    "positive, as a movie records it: the sticks' up and down are multiplied by -1 (chimera#720)."
   ],
   "AllTrollers": {
     "PlayStation Vita": {
@@ -35,7 +36,7 @@
       },
       "Left Stick Y": {
         "Value": "X1 LeftThumbY Axis",
-        "Mult": 1.0,
+        "Mult": -1.0,
         "Deadzone": 0.1
       },
       "Right Stick X": {
@@ -45,7 +46,7 @@
       },
       "Right Stick Y": {
         "Value": "X1 RightThumbY Axis",
-        "Mult": 1.0,
+        "Mult": -1.0,
         "Deadzone": 0.1
       },
       "Front Touch X": {
