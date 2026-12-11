@@ -1207,3 +1207,45 @@ files in build/content:
 **Not proved**: Gravity Rush itself, which is not among our games; a real
 gamepad (the values a pad gives are worked out as Chimera's code does it,
 not read from a pad); Windows.
+
+## 2026-12-11: the picture is in no savestate (Chimera's turbo states check)
+
+Chimera's Turbo seek runs frames without drawing them
+(`SetRenderingEnabled(0)`, which here stops a present from being read
+back) and stores states on the way, and TAStudio's state history check
+compares those states, byte for byte, with states stored on the same frames
+played normally. Chimera's check for this (`chimera-run
+--check-turbo-states`) found, on the published package (nightly
+2026-12-03) and threadtest at frames 100, 200 and 300 (OpenGL, llvmpipe):
+the drawing switch and the count of pictures (in `g_frame`), and 6,279,338
+bytes of heap besides what two drawn runs also differ in - the picture read
+back, the rows it is read through, the copy handed out, and every later
+allocation, moved because the first two were made at the first present.
+
+The picture is only output: a present read back writes all of it again from
+the GPU, and nothing reads it back. It is now one buffer no state holds
+(`ECL_INVISIBLE`, room for 4x), read into and turned over in place, and
+handed out as it is; the switch and the count are `ECL_INVISIBLE` too. Not
+`alloc_invisible`: the guest's C library says each such allocation on
+standard output, where the test runners write the lines the tests compare.
+
+One more thing differed: a present that reads back leaves its calls' bytes
+on the render thread's stack below where it stands (a pointer to the name
+"glBindFramebuffer" was left there), and that stack is in the state. Every
+present, read back or not, now ends by clearing 16 KiB below it.
+
+A state at frame 100 of threadtest: 333,577,248 bytes before, 327,306,228
+after. A process that loads a state now hands out its own last picture
+until the next frame is drawn, not the state's: the test of a state carried
+into another process compares the line after the load without its picture.
+
+What is left when Chimera's check compares the two runs is not the
+picture. Every state load moves the GPU bridge's context id, and the
+renderer makes its GL objects again, so two runs that each start from a
+loaded state differ in the id and in object names (about 120 bytes in 50
+places), drawn or not. Measured with a copy of chimera-run that also
+compares two drawn runs: with this change, nothing differs between a drawn
+and an undrawn run that does not also differ between two drawn runs, at
+frames 100, 200 and 300. So the check is not yet in the test script: it
+would fail on every run until Chimera's check tells the bridge's own
+differences apart (put to Chimera).

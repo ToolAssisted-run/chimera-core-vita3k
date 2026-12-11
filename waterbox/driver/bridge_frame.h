@@ -29,8 +29,9 @@ public:
     void (*bind_current)() = nullptr;
     void (*release_current)() = nullptr;
 
-    // false: a present is not read back and the picture stands (turbo)
-    bool readback = true;
+    // false: a present is not read back and the picture stands (turbo).
+    // Kept where no savestate is, with the picture (bridge_frame.cpp).
+    static void set_readback(bool on);
 
     // true: the renderer is Vulkan's, through the Vulkan bridge. The picture
     // then arrives by present_pixels and nothing of OpenGL is touched.
@@ -52,17 +53,18 @@ public:
     void lost_context() override;
     void vulkan_context_lost(bool lost) override;
 
-    // the newest presented picture, BGRA top row first; empty before the
-    // first present
-    const std::vector<uint8_t> &picture() const { return latest; }
-    uint64_t presented() const { return count; }
+    // the newest presented picture, BGRA top row first, width x height;
+    // black (and clear) before the first present
+    const uint8_t *picture() const;
+    uint64_t presented() const;
 
 private:
     int width, height;
     mutable unsigned int fbo = 0, color_rb = 0;
-    std::vector<uint8_t> latest;
-    std::vector<uint8_t> rows;
-    uint64_t count = 0;
+
+    // swap_buffers' and present_pixels' work when the picture is read back
+    void read_back();
+    void take_pixels(const uint8_t *bgra);
 };
 
 } // namespace chimera_vita3k

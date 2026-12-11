@@ -48,7 +48,6 @@ chimera_vita3k::BridgeFrame g_frame(SCREEN_W, SCREEN_H);
 #define TEXT_ARG "\x1f"
 
 std::string g_error;
-std::vector<uint8_t> g_video(SCREEN_W * SCREEN_H * 4);
 std::vector<uint8_t> g_log;
 int32_t g_axes[chimera_vita3k::AXES] = { 0, 0, 0, 0, 32768, 32768, 32768, 32768, 0, 0, -1000, 0, 0, 0 };
 
@@ -246,7 +245,6 @@ ECL_EXPORT int Init(void) {
         g_error = "error.size_fixed";
         return 0;
     }
-    g_video.assign(static_cast<size_t>(SCREEN_W) * g_scale * SCREEN_H * g_scale * 4, 0);
     options.resolution_scale = g_scale;
     options.cpu_mhz = json_number(settings, "cpu_mhz");
     options.rtc_start = json_number(settings, "rtc_start");
@@ -320,13 +318,11 @@ ECL_EXPORT void SetAxis(int32_t index, int32_t value) {
 ECL_EXPORT void FrameAdvance(uint64_t buttons) {
     chimera_vita3k::set_input(buttons, g_axes);
     chimera_vita3k::frame();
-    const auto &picture = g_frame.picture();
-    if (picture.size() == g_video.size())
-        memcpy(g_video.data(), picture.data(), g_video.size());
 }
 
+// The newest presented picture, in memory no savestate holds (bridge_frame.cpp)
 ECL_EXPORT uint32_t *GetVideoBgra(void) {
-    return reinterpret_cast<uint32_t *>(g_video.data());
+    return reinterpret_cast<uint32_t *>(const_cast<uint8_t *>(g_frame.picture()));
 }
 ECL_EXPORT int GetVideoWidth(void) {
     return SCREEN_W * g_scale;

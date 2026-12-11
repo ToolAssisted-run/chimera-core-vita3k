@@ -711,10 +711,13 @@ rb=$(sandboxed threadtest-load threadtest.vpk 150 --state "$state")
 whole='/^app=/s/ audio=[0-9a-f]*//'
 { grep '^frame' "$work/threadtest-save.out"; grep -v '^loaded' "$work/threadtest-load.out"; } | sed "$whole" >"$work/threadtest-joined.out"
 sed "$whole" "$work/threadtest-a.out" >"$work/threadtest-one.out"
-loaded=$(sed -n 's/^loaded //p' "$work/threadtest-load.out")
+# the picture handed out is in no state (a Turbo seek's states must be the
+# same drawn or not): until the next frame is drawn, a process that loaded
+# one has its own picture, so the loaded line is compared without it
+loaded=$(sed -n 's/^loaded //p' "$work/threadtest-load.out" | sed 's/ video=[0-9a-f]*//')
 if [ "$ra" != 0 ] || [ "$rb" != 0 ]; then
 	fail "threadtest saved at frame 150 and carried on in another process failed (exit $ra, $rb)"
-elif [ "$loaded" != "$(grep '^frame 150 ' "$work/threadtest-a.out" | sed 's/ audio=.*//')" ] || ! cmp -s "$work/threadtest-one.out" "$work/threadtest-joined.out"; then
+elif [ "$loaded" != "$(grep '^frame 150 ' "$work/threadtest-a.out" | sed 's/ audio=.*//; s/ video=[0-9a-f]*//')" ] || ! cmp -s "$work/threadtest-one.out" "$work/threadtest-joined.out"; then
 	fail "threadtest carried on from a state in another process differs from one run - $(diff "$work/threadtest-one.out" "$work/threadtest-joined.out" | sed -n 2p)"
 else
 	pass "threadtest saved at frame 150 and carried on in another process == one native run; the state is $(($(wc -c <"$state") >> 20)) MiB"

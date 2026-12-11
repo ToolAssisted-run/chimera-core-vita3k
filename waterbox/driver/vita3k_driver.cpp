@@ -404,8 +404,7 @@ bool boot(const std::string &host_name, const Options &options, BridgeFrame &fra
 }
 
 void set_rendering(bool on) {
-    if (g_frame_host)
-        g_frame_host->readback = on;
+    BridgeFrame::set_readback(on);
 }
 
 void set_input(uint64_t buttons, const int32_t axes[AXES]) {
