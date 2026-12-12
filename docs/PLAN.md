@@ -1301,3 +1301,56 @@ frame 60 loaded in a fresh process, the picture is the same and two 64 KiB
 blocks of memory at 0x70000000 differ; they differ in exactly the same way
 with the package from main, so that is not this change. It was not looked
 into further.
+
+## 2026-12-13: OpenGL fence names no longer differ; the ring buffers' addresses still do
+
+Chimera 414da0c9 (miniBox 133ea2c6) gives a GL fence the same name after
+every load of one state: the guest side of its GPU bridge now marks fences
+like the other names it keeps. This core makes its GL bridge files when it
+is built (`waterbox/gen-gl.sh`), so a rebuild takes that in, and nothing in
+this repository changes for it.
+
+Measured with that Chimera on llvmpipe and lavapipe (Mesa 25.2.8, software;
+no real card), the package built from 87007e2, threadtest,
+`chimera-run --gpu --check-turbo-states 20,40`:
+
+- Vulkan: the same at both frames. 4 runs of 40 frames in 6.9 seconds
+  (16 to 17 seconds on 2026-12-12).
+- OpenGL: no fence name differs any more (14 bytes in 10 places on
+  2026-12-12). The check passed in 2 runs of 7; the other 5 differed by 3
+  bytes in 1 place, or 6 bytes in 2 places. 4 runs of 40 frames in 9.3
+  seconds (70 seconds on 2026-12-12).
+
+Those bytes are `base_` of the OpenGL renderer's ring buffers (`RingBuffer`
+in `renderer/src/gl/ring_buffer.cpp`): the address at which the GL driver
+mapped the buffer. The six ring buffers are mapped persistent and coherent
+(`GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT`), and for such a map
+Chimera's GPU bridge gives the core the driver's own pointer, not a copy in
+the guest's memory. After a load the core makes every GL object again
+(`chimera_rebuild`) and maps its ring buffers again; the driver sometimes
+gives the same addresses and sometimes others. Shown three ways:
+
+- With Chimera's map trace (`CHIMERA_GL_POOL_TRACE=1`), each of the six
+  addresses the driver gave is in the state at frame 20 once.
+- The states at frame 20 of two fresh processes differ in 20 bytes, all in
+  those six pointers.
+- From one state at frame 10, fresh processes that draw every frame and
+  fresh processes that draw none store states at frame 40 that differ only
+  in those six pointers, as two that both draw do.
+
+The core does not use these addresses after a load (it maps the buffers
+again), so they make no desync. The check can pass with OpenGL only when
+the core maps its ring buffers in a way the bridge copies (not persistent,
+or flushed explicitly; what that costs per draw was not measured), or
+when Chimera's bridge stops handing out the driver's pointer. Which one is
+for Chimera's owner to decide; the gate's turbo test stays on Vulkan.
+
+The rewind against a straight run (as on 2026-12-12), threadtest, 120
+frames, both renderers: with a state every 50 frames, memory and picture
+after frame 120 are the same. After one rewind to frame 60, and from the
+state after frame 60 loaded in a fresh process, the picture is the same and
+the two 64 KiB blocks at 0x70000000 and 0x70010000 still differ. Not looked
+into.
+
+Tested: only the runs above. Only a comment in `waterbox/run-gate.sh`
+changed, so the gate was not run.

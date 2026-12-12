@@ -420,8 +420,11 @@ if [ -x "$engine" ] && [ -f "$pkg" ]; then
 	# and 40 byte for byte (the picture changes every 10 frames). On the GPU,
 	# with the Vulkan renderer (lavapipe on a runner): after every load Chimera
 	# gives the renderer a new context, and the core keeps its id out of its
-	# states. Not with OpenGL: there the names Chimera gives GL fences differ
-	# after two loads of one state, which is Chimera's to settle.
+	# states. Not with OpenGL: its six ring buffers keep the address at which
+	# the GL driver mapped each one (a persistent, coherent map, which
+	# Chimera's GPU bridge hands over as the driver's own pointer), and after
+	# a load they are mapped again, sometimes at another address
+	# (docs/PLAN.md, 2026-12-13).
 	crun_game "$pkg" "$apps/threadtest.vpk" "$work/engine.movie" --gpu --settings '{"renderer":"vulkan-hw"}' \
 		--check-turbo-states 20,40 >"$work/engine-turbo.out" 2>&1
 	r=$?
