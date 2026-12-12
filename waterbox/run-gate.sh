@@ -414,6 +414,22 @@ if [ -x "$engine" ] && [ -f "$pkg" ]; then
 	else
 		fail "with no GPU the package did not refuse cleanly (exit $r) - $(tail -2 "$work/engine-nogpu.out" | head -1)"
 	fi
+	# A Turbo seek's states are those of frames drawn: Chimera's turbo states
+	# check plays threadtest drawn and not drawn (as a Turbo seek runs it),
+	# each from the same loaded state, and compares the states at frames 20
+	# and 40 byte for byte (the picture changes every 10 frames). On the GPU,
+	# with the Vulkan renderer (lavapipe on a runner): after every load Chimera
+	# gives the renderer a new context, and the core keeps its id out of its
+	# states. Not with OpenGL: there the names Chimera gives GL fences differ
+	# after two loads of one state, which is Chimera's to settle.
+	crun_game "$pkg" "$apps/threadtest.vpk" "$work/engine.movie" --gpu --settings '{"renderer":"vulkan-hw"}' \
+		--check-turbo-states 20,40 >"$work/engine-turbo.out" 2>&1
+	r=$?
+	if [ "$r" = 0 ] && [ "$(grep -c ': the same' "$work/engine-turbo.out")" = 2 ]; then
+		pass "Turbo seek's states in chimera-run (Vulkan): threadtest's states at frames 20 and 40 are the same bytes drawn and not drawn"
+	else
+		fail "Turbo seek's states in chimera-run (Vulkan, exit $r): $(grep -m1 ': differs' "$work/engine-turbo.out" | cut -c14-) $(grep -m1 '^turbo-states   ' "$work/engine-turbo.out" | cut -c16-120); see build/gate/engine-turbo.out"
+	fi
 	# Internal Resolution through the engine: the setting as a project gives
 	# it, the picture as the frontend takes it - bigger than the screen, which
 	# the declaration has to leave room for (video.width and height are 4x).

@@ -1249,3 +1249,55 @@ and an undrawn run that does not also differ between two drawn runs, at
 frames 100, 200 and 300. So the check is not yet in the test script: it
 would fail on every run until Chimera's check tells the bridge's own
 differences apart (put to Chimera).
+
+## 2026-12-12: the GPU context id is in no savestate, and the gate checks Turbo states with Vulkan
+
+After every load Chimera gives a core that draws on the card a new context
+(a GL context, or a Vulkan device), with a new id. Both renderers kept that
+id in their state object (`chimera_context`, patches 0005 and 0013), on the
+heap, so two loads of one state stored different bytes, and Chimera's turbo
+states check, which compares states stored after two loads, could not pass.
+Chimera's owner decided (2026-12-11) that every core that draws on the card
+keeps the id out of its states. Patch 0017 moves each renderer's id to a
+variable of its own in invisible memory (miniBox's `ECL_INVISIBLE`, the
+`.ldata.invis` section). After a load it still holds the id from before the
+load, which is never the new one, so the renderer is still made again.
+
+Whether the renderer's objects were made at all stays in the state
+(`chimera_made`): the id alone used to say it (0: not yet), but in a fresh
+process that loads a state the invisible id may be 0 or that process's own,
+and the objects the state names must be made again either way.
+
+Measured with Chimera 99aae0d5 (whose bridge gives the same GL names and
+Vulkan handles after every load of one state) on llvmpipe and lavapipe
+(Mesa 25.2.8, software; no real card), threadtest,
+`chimera-run --gpu --check-turbo-states 20,40` (its picture changes every
+10 frames):
+
+- Vulkan, the package from main: differs, 11 bytes in 2 places, on the heap
+  (no symbol). With patch 0017: the same at both frames; 4 runs of 40
+  frames in 16 to 17 seconds.
+- OpenGL, the package from main: differs, 22 bytes in 11 places. With patch
+  0017: 14 bytes in 10 places. Those are all names of GL fences (sync
+  objects): the bridge names a fence by its slot and a generation the
+  process counts, so the names differ after every load. A copy of
+  chimera-run that also compares two drawn runs finds the same places
+  between them, and nothing else. That is Chimera's to settle, not the
+  core's. 4 runs of 40 frames take 70 seconds.
+
+A state at frame 20 is 333,757,412 bytes with Vulkan and 327,212,004 with
+OpenGL, before and after.
+
+So the gate has a new leg: that check with the Vulkan renderer on
+threadtest through chimera-run, at frames 20 and 40 (the earlier check, at
+100, 200 and 300 frames, took 460 to 510 seconds). It adds about 25
+seconds here, the project included. With main's package it fails.
+
+The rewind against a straight run (Chimera's docs/porting-a-core.md),
+threadtest, 120 frames, both renderers: the Vita's memory (a fingerprint
+of every 64 KiB) and the picture after frame 120 are the same with a state
+every 50 frames. With one rewind to frame 60, and from the state after
+frame 60 loaded in a fresh process, the picture is the same and two 64 KiB
+blocks of memory at 0x70000000 differ; they differ in exactly the same way
+with the package from main, so that is not this change. It was not looked
+into further.

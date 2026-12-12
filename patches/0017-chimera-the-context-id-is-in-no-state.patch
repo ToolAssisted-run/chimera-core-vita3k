@@ -1,0 +1,118 @@
+diff --git a/vita3k/renderer/include/renderer/gl/state.h b/vita3k/renderer/include/renderer/gl/state.h
+--- a/vita3k/renderer/include/renderer/gl/state.h
++++ b/vita3k/renderer/include/renderer/gl/state.h
+@@ -114,7 +114,9 @@
+     void complete_readbacks_overlapping(MemState &mem, Address begin, Address end) override;
+     GLuint get_downscale_framebuffer(uint32_t width, uint32_t height, GLenum internal_format);
+ #ifdef CHIMERA
+-    uint64_t chimera_context = 0; // the context the objects were made in
++    // the objects were made (the context they were made in is in no state:
++    // chimera_context, renderer.cpp)
++    bool chimera_made = false;
+     bool chimera_hashless = false; // late_init's texture cache arguments
+     std::string chimera_game_id;
+     void chimera_check_context() override;
+diff --git a/vita3k/renderer/include/renderer/vulkan/state.h b/vita3k/renderer/include/renderer/vulkan/state.h
+--- a/vita3k/renderer/include/renderer/vulkan/state.h
++++ b/vita3k/renderer/include/renderer/vulkan/state.h
+@@ -148,7 +148,9 @@
+     void destroy_objects();
+ 
+ #ifdef CHIMERA
+-    uint64_t chimera_context = 0; // the context the objects were made in
++    // the objects were made (the context they were made in is in no state:
++    // chimera_context, renderer.cpp)
++    bool chimera_made = false;
+     const Config *chimera_config = nullptr; // create's and late_init's arguments
+     std::string chimera_game_id;
+     bool chimera_late = false; // late_init has run
+diff --git a/vita3k/renderer/src/gl/renderer.cpp b/vita3k/renderer/src/gl/renderer.cpp
+--- a/vita3k/renderer/src/gl/renderer.cpp
++++ b/vita3k/renderer/src/gl/renderer.cpp
+@@ -124,6 +124,21 @@
+ }
+ #endif
+ 
++#ifdef CHIMERA
++// Chimera: the context the objects were made in. It is in no savestate (the
++// guest's invisible memory, miniBox's ECL_INVISIBLE): Chimera gives a new
++// context, with a new id, after every load, so a state holding it was not the
++// same bytes after two loads of one state, and Chimera's turbo states check
++// could not pass (Chimera's owner, 2026-12-11). After a load it still holds
++// the id from before the load, never the new one; in a fresh process it holds
++// that process's id, or 0. Whether the objects were made at all is in the
++// state (chimera_made), so a load always has them made again.
++#ifdef CHIMERA_GUEST
++__attribute__((section(".ldata.invis")))
++#endif
++static uint64_t chimera_context = 0;
++#endif
++
+ static GLenum translate_blend_func(SceGxmBlendFunc src) {
+     R_PROFILE(__func__);
+ 
+@@ -345,6 +360,7 @@
+ 
+ #ifdef CHIMERA
+     chimera_context = frame->context_id();
++    chimera_made = true;
+ #endif
+     return true;
+ }
+@@ -362,9 +378,10 @@
+     const uint64_t id = frame->context_id();
+     if (id == 0 || id == chimera_context)
+         return;
+-    if (chimera_context != 0)
++    if (chimera_made)
+         chimera_rebuild();
+     chimera_context = id;
++    chimera_made = true;
+ }
+ 
+ // Every GL object this renderer remembers belongs to another context: a
+diff --git a/vita3k/renderer/src/vulkan/renderer.cpp b/vita3k/renderer/src/vulkan/renderer.cpp
+--- a/vita3k/renderer/src/vulkan/renderer.cpp
++++ b/vita3k/renderer/src/vulkan/renderer.cpp
+@@ -385,6 +385,21 @@
+     return true;
+ }
+ 
++#ifdef CHIMERA
++// Chimera: the context the objects were made in. It is in no savestate (the
++// guest's invisible memory, miniBox's ECL_INVISIBLE): Chimera gives a new
++// context, with a new id, after every load, so a state holding it was not the
++// same bytes after two loads of one state, and Chimera's turbo states check
++// could not pass (Chimera's owner, 2026-12-11). After a load it still holds
++// the id from before the load, never the new one; in a fresh process it holds
++// that process's id, or 0. Whether the objects were made at all is in the
++// state (chimera_made), so a load always has them made again.
++#ifdef CHIMERA_GUEST
++__attribute__((section(".ldata.invis")))
++#endif
++static uint64_t chimera_context = 0;
++#endif
++
+ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &config) {
+ #ifdef __ANDROID__
+     const bool custom_driver_requested = !config.current_config.custom_driver_name.empty();
+@@ -999,6 +1014,7 @@
+     support_fsr = false;
+     chimera_config = &config;
+     chimera_context = this->renderer::State::frame->context_id();
++    chimera_made = true;
+ #else
+     support_fsr &= static_cast<bool>(screen_renderer.surface_capabilities.supportedUsageFlags & vk::ImageUsageFlagBits::eStorage);
+     // The FSR storage shaders write rgba8; BGRA8 swapchain views are not format-compatible.
+@@ -1217,9 +1233,10 @@
+     const uint64_t id = this->renderer::State::frame->context_id();
+     if (id == 0 || id == chimera_context)
+         return;
+-    if (chimera_context != 0)
++    if (chimera_made)
+         chimera_rebuild();
+     chimera_context = id;
++    chimera_made = true;
+ }
+ 
+ // Every Vulkan object this renderer remembers belongs to another context: a

@@ -330,7 +330,9 @@ What runs with nothing provided, which is what CI runs:
   not one of the four is refused;
 - a package with no licence, or with a file that is not one, is refused;
 - the package in `chimera-run`: a movie, the refusal to start with no GPU,
-  Internal Resolution, and Surface Sync (on, off, and on when not named);
+  Chimera's turbo states check (threadtest's states at frames 20 and 40 the
+  same drawn and not drawn, with the Vulkan renderer), Internal Resolution,
+  and Surface Sync (on, off, and on when not named);
 - a gamepad's sticks with the package's own bindings, worked out as Chimera
   does it (`tests/pad-sticks.py`): each stick pushed up, down, left and right
   must reach InputTest that way, and a movie must record up as positive;
