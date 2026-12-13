@@ -1,0 +1,539 @@
+diff --git a/vita3k/chimera/include/chimera/off_guest.h b/vita3k/chimera/include/chimera/off_guest.h
+new file mode 100644
+--- /dev/null
++++ b/vita3k/chimera/include/chimera/off_guest.h
+@@ -0,0 +1,228 @@
++// Objects the emulator keeps for the Vita, held off the Vita's memory.
++//
++// Vita3K builds some of its own C++ objects inside memory the app gave it: a
++// GXM context, render target, shader patcher and its programs, an NGS system,
++// rack and voice. Their standard containers and owning pointers hold
++// addresses on the emulator's heap, so those addresses were written into the
++// Vita's memory. After a state load the renderer makes its objects again and
++// the heap is laid out differently from a run with no load; an object made
++// after the load then holds other addresses, and the Vita's memory came out
++// different from a straight run's although the machine did the same thing.
++//
++// OffGuest<T> is such a member, kept somewhere else: the T itself lives on
++// the emulator's heap, in a table keyed by the member's own address (an
++// address in the Vita's memory, the same in every run of the same frames).
++// The heap is in every savestate, so a load brings the table back with the
++// machine. The member keeps the size and alignment of the T it replaces, so
++// the layout of every structure, and every size the app is told, stays the
++// same; its bytes in the Vita's memory are always zero.
++//
++// It reads like the T: ->, *, a reference to T, and the members of the
++// containers it is used for. OffGuest<X *> and OffGuest<std::unique_ptr<X>>
++// read like the pointer (-> and * reach the X).
++// SPDX-License-Identifier: MIT
++#pragma once
++
++#include <cstddef>
++#include <cstring>
++#include <memory>
++#include <mutex>
++#include <type_traits>
++#include <unordered_map>
++#include <utility>
++
++namespace chimera {
++
++namespace off_guest_detail {
++struct Table {
++    std::mutex lock;
++    std::unordered_map<const void *, void *> objects;
++};
++// Made on first use and never destroyed: the emulator's shutdown may still
++// destroy such members after static destructors have run.
++inline Table &table_of_all() {
++    static Table *const t = new Table();
++    return *t;
++}
++
++inline void *find(const void *key) {
++    Table &table = table_of_all();
++    std::lock_guard<std::mutex> guard(table.lock);
++    const auto it = table.objects.find(key);
++    return it == table.objects.end() ? nullptr : it->second;
++}
++
++// Puts value under key and gives back what was there (nullptr if nothing).
++inline void *put(const void *key, void *value) {
++    Table &table = table_of_all();
++    std::lock_guard<std::mutex> guard(table.lock);
++    if (!value) {
++        const auto it = table.objects.find(key);
++        if (it == table.objects.end())
++            return nullptr;
++        void *old = it->second;
++        table.objects.erase(it);
++        return old;
++    }
++    void *&slot = table.objects[key];
++    void *old = slot;
++    slot = value;
++    return old;
++}
++
++template <class T>
++struct IsUniquePtr : std::false_type {};
++template <class X, class D>
++struct IsUniquePtr<std::unique_ptr<X, D>> : std::true_type {};
++} // namespace off_guest_detail
++
++#define CHIMERA_OFF_GUEST_FORWARD(name)                                     \
++    template <class... A>                                                   \
++    decltype(auto) name(A &&...a) {                                         \
++        return object().name(std::forward<A>(a)...);                        \
++    }                                                                       \
++    template <class... A>                                                   \
++    decltype(auto) name(A &&...a) const {                                   \
++        return object().name(std::forward<A>(a)...);                        \
++    }
++
++template <class T>
++class OffGuest {
++public:
++    OffGuest() {
++        std::memset(bytes_, 0, sizeof(bytes_));
++        // Built again in place over one never destroyed (memory the app
++        // reused), it replaces the old one and leaves it alone, as a T built
++        // over the old bytes would have: something else may still use it.
++        off_guest_detail::put(this, new T());
++    }
++    ~OffGuest() {
++        delete static_cast<T *>(off_guest_detail::put(this, nullptr));
++    }
++    OffGuest(const OffGuest &) = delete;
++    OffGuest &operator=(const OffGuest &) = delete;
++
++    template <class U>
++    OffGuest &operator=(U &&value) {
++        object() = std::forward<U>(value);
++        return *this;
++    }
++
++    T &object() {
++        return *found();
++    }
++    const T &object() const {
++        return *const_cast<OffGuest *>(this)->found();
++    }
++    operator T &() {
++        return object();
++    }
++    operator const T &() const {
++        return object();
++    }
++
++    // A pointer's or a unique_ptr's -> and * reach what it points at;
++    // anything else's reach the T.
++    static constexpr bool points = std::is_pointer_v<T> || off_guest_detail::IsUniquePtr<T>::value;
++    auto operator->() {
++        if constexpr (std::is_pointer_v<T>)
++            return object();
++        else if constexpr (points)
++            return object().get();
++        else
++            return &object();
++    }
++    auto operator->() const {
++        if constexpr (std::is_pointer_v<T>)
++            return object();
++        else if constexpr (points)
++            return object().get();
++        else
++            return &object();
++    }
++    decltype(auto) operator*() {
++        if constexpr (points)
++            return *object();
++        else
++            return object();
++    }
++    decltype(auto) operator*() const {
++        if constexpr (points)
++            return *object();
++        else
++            return object();
++    }
++    explicit operator bool() const
++        requires off_guest_detail::IsUniquePtr<T>::value
++    {
++        return static_cast<bool>(object());
++    }
++    bool operator==(std::nullptr_t) const
++        requires off_guest_detail::IsUniquePtr<T>::value
++    {
++        return object() == nullptr;
++    }
++
++    template <class K>
++    decltype(auto) operator[](K &&k) {
++        return object()[std::forward<K>(k)];
++    }
++    template <class K>
++    decltype(auto) operator[](K &&k) const {
++        return object()[std::forward<K>(k)];
++    }
++
++    CHIMERA_OFF_GUEST_FORWARD(get)
++    CHIMERA_OFF_GUEST_FORWARD(reset)
++    CHIMERA_OFF_GUEST_FORWARD(release)
++    CHIMERA_OFF_GUEST_FORWARD(begin)
++    CHIMERA_OFF_GUEST_FORWARD(end)
++    CHIMERA_OFF_GUEST_FORWARD(cbegin)
++    CHIMERA_OFF_GUEST_FORWARD(cend)
++    CHIMERA_OFF_GUEST_FORWARD(rbegin)
++    CHIMERA_OFF_GUEST_FORWARD(rend)
++    CHIMERA_OFF_GUEST_FORWARD(size)
++    CHIMERA_OFF_GUEST_FORWARD(empty)
++    CHIMERA_OFF_GUEST_FORWARD(data)
++    CHIMERA_OFF_GUEST_FORWARD(front)
++    CHIMERA_OFF_GUEST_FORWARD(back)
++    CHIMERA_OFF_GUEST_FORWARD(at)
++    CHIMERA_OFF_GUEST_FORWARD(clear)
++    CHIMERA_OFF_GUEST_FORWARD(fill)
++    CHIMERA_OFF_GUEST_FORWARD(find)
++    CHIMERA_OFF_GUEST_FORWARD(count)
++    CHIMERA_OFF_GUEST_FORWARD(contains)
++    CHIMERA_OFF_GUEST_FORWARD(lower_bound)
++    CHIMERA_OFF_GUEST_FORWARD(upper_bound)
++    CHIMERA_OFF_GUEST_FORWARD(erase)
++    CHIMERA_OFF_GUEST_FORWARD(insert)
++    CHIMERA_OFF_GUEST_FORWARD(emplace)
++    CHIMERA_OFF_GUEST_FORWARD(emplace_hint)
++    CHIMERA_OFF_GUEST_FORWARD(emplace_back)
++    CHIMERA_OFF_GUEST_FORWARD(push_back)
++    CHIMERA_OFF_GUEST_FORWARD(pop_back)
++    CHIMERA_OFF_GUEST_FORWARD(push)
++    CHIMERA_OFF_GUEST_FORWARD(pop)
++    CHIMERA_OFF_GUEST_FORWARD(resize)
++    CHIMERA_OFF_GUEST_FORWARD(reserve)
++    CHIMERA_OFF_GUEST_FORWARD(capacity)
++    CHIMERA_OFF_GUEST_FORWARD(assign)
++
++private:
++    T *found() {
++        T *t = static_cast<T *>(off_guest_detail::find(this));
++        if (!t) {
++            // Never built in place (its bytes were copied or zeroed): an
++            // empty T, as the member would have read.
++            t = new T();
++            off_guest_detail::put(this, t);
++        }
++        return t;
++    }
++
++    alignas(T) unsigned char bytes_[sizeof(T)];
++};
++
++#undef CHIMERA_OFF_GUEST_FORWARD
++
++} // namespace chimera
+diff --git a/vita3k/mem/include/mem/mempool.h b/vita3k/mem/include/mem/mempool.h
+--- a/vita3k/mem/include/mem/mempool.h
++++ b/vita3k/mem/include/mem/mempool.h
+@@ -20,6 +20,10 @@
+ #include <mem/ptr.h>
+ #include <util/align.h>
+ 
++#ifdef CHIMERA
++#include <chimera/off_guest.h>
++#endif
++
+ #include <algorithm>
+ 
+ struct MemspaceBlockAllocator {
+@@ -29,7 +33,13 @@
+         bool free;
+     };
+ 
++#ifdef CHIMERA
++    // Chimera: an NGS system and rack keep this in the app's memory, so it is
++    // held off it (chimera/off_guest.h)
++    chimera::OffGuest<std::vector<Block>> blocks; /// All block sorted by size
++#else
+     std::vector<Block> blocks; /// All block sorted by size
++#endif
+ 
+     explicit MemspaceBlockAllocator() = default;
+     explicit MemspaceBlockAllocator(const std::uint32_t memspace_size) {
+diff --git a/vita3k/modules/SceGxm/SceGxm.cpp b/vita3k/modules/SceGxm/SceGxm.cpp
+--- a/vita3k/modules/SceGxm/SceGxm.cpp
++++ b/vita3k/modules/SceGxm/SceGxm.cpp
+@@ -50,6 +50,9 @@
+ #include <renderer/types.h>
+ #include <util/align.h>
+ #include <util/bytes.h>
++#ifdef CHIMERA
++#include <chimera/off_guest.h>
++#endif
+ #include <util/log.h>
+ 
+ #include <util/tracy.h>
+@@ -1010,7 +1013,13 @@
+ struct SceGxmContext {
+     GxmContextState state;
+ 
++#ifdef CHIMERA
++    // Chimera: a context is in the app's memory, so what holds the emulator's
++    // heap addresses is held off it (chimera/off_guest.h)
++    chimera::OffGuest<std::unique_ptr<renderer::Context>> renderer;
++#else
+     std::unique_ptr<renderer::Context> renderer;
++#endif
+ 
+     std::mutex &callback_lock;
+ 
+@@ -1030,8 +1039,13 @@
+ 
+     // this is used for deferred contexts
+     Ptr<uint8_t> alloc_space_start{};
++#ifdef CHIMERA
++    chimera::OffGuest<std::set<CommandListRange>> command_list_ranges;
++    chimera::OffGuest<SceGxmCommandList *> curr_command_list;
++#else
+     std::set<CommandListRange> command_list_ranges;
+     SceGxmCommandList *curr_command_list = nullptr;
++#endif
+ 
+     // tell if a call to set_texture must be made
+     gxp::TextureInfo is_vert_texture_dirty;
+@@ -1409,7 +1423,12 @@
+ } // namespace gxm
+ 
+ struct SceGxmRenderTarget {
++#ifdef CHIMERA
++    // Chimera: in the Vita's memory, so held off it (chimera/off_guest.h)
++    chimera::OffGuest<std::unique_ptr<renderer::RenderTarget>> renderer;
++#else
+     std::unique_ptr<renderer::RenderTarget> renderer;
++#endif
+     std::uint16_t width;
+     std::uint16_t height;
+     std::uint16_t scenesPerFrame;
+@@ -1488,8 +1507,14 @@
+ typedef std::map<FragmentProgramCacheKey, Ptr<SceGxmFragmentProgram>> FragmentProgramCache;
+ 
+ struct SceGxmShaderPatcher {
++#ifdef CHIMERA
++    // Chimera: in the app's memory, so held off it (chimera/off_guest.h)
++    chimera::OffGuest<VertexProgramCache> vertex_program_cache;
++    chimera::OffGuest<FragmentProgramCache> fragment_program_cache;
++#else
+     VertexProgramCache vertex_program_cache;
+     FragmentProgramCache fragment_program_cache;
++#endif
+     SceGxmShaderPatcherParams params;
+ };
+ 
+diff --git a/vita3k/ngs/include/ngs/scheduler.h b/vita3k/ngs/include/ngs/scheduler.h
+--- a/vita3k/ngs/include/ngs/scheduler.h
++++ b/vita3k/ngs/include/ngs/scheduler.h
+@@ -19,6 +19,10 @@
+ 
+ #include <util/types.h>
+ 
++#ifdef CHIMERA
++#include <chimera/off_guest.h>
++#endif
++
+ #include <mem/ptr.h>
+ 
+ #include <condition_variable>
+@@ -58,8 +62,15 @@
+ };
+ 
+ struct VoiceScheduler {
++#ifdef CHIMERA
++    // Chimera: part of an NGS system, which is in the app's memory, so held
++    // off it (chimera/off_guest.h)
++    chimera::OffGuest<std::vector<Voice *>> queue;
++    chimera::OffGuest<std::queue<OperationPending>> operations_pending;
++#else
+     std::vector<Voice *> queue;
+     std::queue<OperationPending> operations_pending;
++#endif
+ 
+     std::recursive_mutex mutex;
+     machine::condition_variable condvar;
+diff --git a/vita3k/ngs/include/ngs/system.h b/vita3k/ngs/include/ngs/system.h
+--- a/vita3k/ngs/include/ngs/system.h
++++ b/vita3k/ngs/include/ngs/system.h
+@@ -24,6 +24,10 @@
+ #include <ngs/types.h>
+ #include <util/types.h>
+ 
++#ifdef CHIMERA
++#include <chimera/off_guest.h>
++#endif
++
+ #include <algorithm>
+ #include <array>
+ #include <cstddef>
+@@ -269,7 +273,13 @@
+     using PCMInput = std::vector<uint8_t>;
+     using PCMInputs = std::vector<PCMInput>;
+ 
++#ifdef CHIMERA
++    // Chimera: part of a voice, which is in the app's memory, so held off it
++    // (chimera/off_guest.h)
++    chimera::OffGuest<PCMInputs> inputs;
++#else
+     PCMInputs inputs;
++#endif
+ 
+     void init(const uint32_t granularity, const uint16_t total_input);
+     void reset_inputs();
+@@ -281,7 +291,15 @@
+ struct Voice {
+     Rack *rack;
+ 
++#ifdef CHIMERA
++    // Chimera: a voice is in the app's memory, so what holds the emulator's
++    // heap addresses is held off it (chimera/off_guest.h). The products were
++    // the plainest case: pointers to the sound a module made in this update,
++    // left in the voice after it.
++    chimera::OffGuest<std::vector<ModuleData>> datas;
++#else
+     std::vector<ModuleData> datas;
++#endif
+     VoiceState state;
+     bool is_pending;
+     bool is_paused;
+@@ -290,12 +308,21 @@
+ 
+     using Patches = std::vector<Ptr<Patch>>;
+ 
++#ifdef CHIMERA
++    chimera::OffGuest<std::array<Patches, MAX_OUTPUT_PORT>> patches;
++#else
+     std::array<Patches, MAX_OUTPUT_PORT> patches;
++#endif
+ 
+     VoiceInputManager inputs;
+ 
++#ifdef CHIMERA
++    chimera::OffGuest<std::unique_ptr<std::mutex>> voice_mutex;
++    chimera::OffGuest<std::array<VoiceProduct, MAX_VOICE_OUTPUT>> products;
++#else
+     std::unique_ptr<std::mutex> voice_mutex;
+     VoiceProduct products[MAX_VOICE_OUTPUT];
++#endif
+ 
+     Ptr<void> finished_callback;
+     Ptr<void> finished_callback_user_data;
+@@ -327,8 +354,14 @@
+     int32_t max_patches_per_input;
+     int32_t patches_per_output;
+ 
++#ifdef CHIMERA
++    // Chimera: a rack is in the app's memory, so held off it (chimera/off_guest.h)
++    chimera::OffGuest<std::vector<Ptr<Voice>>> voices;
++    chimera::OffGuest<std::vector<std::unique_ptr<Module>>> modules;
++#else
+     std::vector<Ptr<Voice>> voices;
+     std::vector<std::unique_ptr<Module>> modules;
++#endif
+ 
+     explicit Rack(System *mama, const Ptr<void> memspace, const uint32_t memspace_size);
+ 
+@@ -336,7 +369,12 @@
+ };
+ 
+ struct System : public MempoolObject {
++#ifdef CHIMERA
++    // Chimera: the system is in the app's memory, so held off it (chimera/off_guest.h)
++    chimera::OffGuest<std::vector<Rack *>> racks;
++#else
+     std::vector<Rack *> racks;
++#endif
+     int32_t max_voices;
+     int32_t granularity;
+     int32_t sample_rate;
+diff --git a/vita3k/ngs/src/scheduler.cpp b/vita3k/ngs/src/scheduler.cpp
+--- a/vita3k/ngs/src/scheduler.cpp
++++ b/vita3k/ngs/src/scheduler.cpp
+@@ -167,7 +167,11 @@
+ 
+         // Modify the state, in peace....
+         std::unique_lock<std::mutex> voice_lock(*voice->voice_mutex);
++#ifdef CHIMERA
++        voice->products->fill({});
++#else
+         memset(voice->products, 0, sizeof(voice->products));
++#endif
+ 
+         const bool keyed_off = voice->state == VOICE_STATE_FINALIZING;
+         bool finished = keyed_off;
+diff --git a/vita3k/renderer/include/renderer/gxm_types.h b/vita3k/renderer/include/renderer/gxm_types.h
+--- a/vita3k/renderer/include/renderer/gxm_types.h
++++ b/vita3k/renderer/include/renderer/gxm_types.h
+@@ -23,6 +23,10 @@
+ #include <mem/ptr.h>
+ #include <util/types.h>
+ 
++#ifdef CHIMERA
++#include <chimera/off_guest.h>
++#endif
++
+ #include <gxm/types.h>
+ 
+ #include <array>
+@@ -287,7 +291,12 @@
+     // only necessary with async compilation
+     std::atomic<uint32_t> compile_threads_on = 0;
+     bool is_maskupdate;
++#ifdef CHIMERA
++    // Chimera: in the app's memory, so held off it (chimera/off_guest.h)
++    chimera::OffGuest<std::unique_ptr<renderer::FragmentProgram>> renderer_data;
++#else
+     std::unique_ptr<renderer::FragmentProgram> renderer_data;
++#endif
+ };
+ 
+ struct SceGxmNotification {
+@@ -332,9 +341,16 @@
+ struct SceGxmVertexProgram {
+     std::atomic<uint32_t> reference_count = 1;
+     Ptr<const SceGxmProgram> program;
++#ifdef CHIMERA
++    // Chimera: in the app's memory, so held off it (chimera/off_guest.h)
++    chimera::OffGuest<std::vector<SceGxmVertexStream>> streams;
++    chimera::OffGuest<std::vector<SceGxmVertexAttribute>> attributes;
++    chimera::OffGuest<std::unique_ptr<renderer::VertexProgram>> renderer_data;
++#else
+     std::vector<SceGxmVertexStream> streams;
+     std::vector<SceGxmVertexAttribute> attributes;
+     std::unique_ptr<renderer::VertexProgram> renderer_data;
++#endif
+     uint64_t key_hash;
+     // only necessary with async compilation
+     std::atomic<uint32_t> compile_threads_on = 0;
+diff --git a/vita3k/renderer/src/gl/compile_program.cpp b/vita3k/renderer/src/gl/compile_program.cpp
+--- a/vita3k/renderer/src/gl/compile_program.cpp
++++ b/vita3k/renderer/src/gl/compile_program.cpp
+@@ -265,7 +265,8 @@
+ 
+     // update the hints
+     context.shader_hints.color_format = state.color_surface.colorFormat;
+-    context.shader_hints.attributes = &vertex_program_gxm.attributes;
++    // Chimera: the attributes may be held off the Vita's memory (chimera/off_guest.h)
++    context.shader_hints.attributes = &static_cast<const std::vector<SceGxmVertexAttribute> &>(vertex_program_gxm.attributes);
+ 
+     const SharedGLObject fragment_shader = get_or_compile_shader(fragment_program_gxm.program.get(mem), features, fragment_program.hash, renderer.fragment_shader_cache,
+         GL_FRAGMENT_SHADER, context.shader_hints, shader_cache, spirv, maskupdate, renderer.shaders_path, renderer.shaders_log_path, renderer.shader_version, renderer.shaders_count_compiled);
+diff --git a/vita3k/renderer/src/vulkan/pipeline_cache.cpp b/vita3k/renderer/src/vulkan/pipeline_cache.cpp
+--- a/vita3k/renderer/src/vulkan/pipeline_cache.cpp
++++ b/vita3k/renderer/src/vulkan/pipeline_cache.cpp
+@@ -1095,7 +1095,8 @@
+     const vk::RenderPass render_pass = maskupdate ? retrieve_mask_render_pass() : (use_shader_interlock ? context.current_shader_interlock_pass : context.current_render_pass);
+     // update the shader hints
+     context.shader_hints.color_format = record.color_surface.colorFormat;
+-    context.shader_hints.attributes = &vertex_program_gxm.attributes;
++    // Chimera: the attributes may be held off the Vita's memory (chimera/off_guest.h)
++    context.shader_hints.attributes = &static_cast<const std::vector<SceGxmVertexAttribute> &>(vertex_program_gxm.attributes);
+ 
+     // note: the flag can_use_deferred_compilation is not considered here because it causes way too many false positives
+     const bool compile_pipeline_async = !maskupdate && !context.shader_hints.masked_framebuffer_fetch && !already_in_cache && consider_for_async && use_async_compilation;

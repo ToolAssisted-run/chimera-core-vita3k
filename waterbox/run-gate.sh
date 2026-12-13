@@ -452,13 +452,18 @@ if [ -x "$engine" ] && [ -f "$pkg" ]; then
 	fi
 	# A load against a straight run (Chimera's docs/porting-a-core.md): threadtest
 	# played for 60 frames straight, again with one rewind to frame 30 in the
-	# same process, and from the state after frame 30 in a fresh process, with
-	# each renderer. The Vita's memory after the last frame (a fingerprint of
-	# every 64 KiB) must be the same in all three, and so must the last picture,
-	# which must not be frame 50's (the renderer drew to the end). Before patch
-	# 0019 the app's VDM ring buffer, the 128 KiB at 0x70000000, differed after
-	# every load: the emulator kept its commands there, with pointers to its own
-	# heap, which a load lays out differently (docs/PLAN.md, 2026-12-13).
+	# same process, from the state after frame 30 in a fresh process, and again
+	# with one rewind to frame 0, the earliest state the state history keeps,
+	# with each renderer. The Vita's memory after the last frame (a fingerprint
+	# of every 64 KiB) must be the same in all four, and so must the last
+	# picture, which must not be frame 50's (the renderer drew to the end).
+	# Before patch 0019 the app's VDM ring buffer, the 128 KiB at 0x70000000,
+	# differed after every load: the emulator kept its commands there, with
+	# pointers to its own heap, which a load lays out differently. Before patch
+	# 0020 the rewind to frame 0 differed at 0x80140000 and 0x88000000: the GXM
+	# render target, shader patcher and programs the app makes after frame 0
+	# are in its memory, and held pointers to the emulator's heap too
+	# (docs/PLAN.md, 2026-12-13).
 	for rw in opengl vulkan; do
 		rws="{\"renderer\":\"$rw-hw\"}"
 		rwo="$work/engine-load-$rw"
@@ -472,17 +477,20 @@ if [ -x "$engine" ] && [ -f "$pkg" ]; then
 		crun_game "$pkg" "$apps/threadtest.vpk" "$work/engine.movie" --gpu --settings "$rws" --state "$rwo.state" --frames 30 \
 			--final-screenshot "$rwo-f.tga" --dump Memory="$rwo-f.fp" >"$rwo-f.out" 2>&1
 		r3=$?
-		rebuilt="$(grep -ac 'chimera: GL ring buffer mappings: ' "$rwo-r.out") $(grep -ac 'chimera: GL ring buffer mappings: ' "$rwo-f.out")"
-		if [ "$r1 $r2 $r3" != "0 0 0" ] || [ ! -s "$rwo-s.fp" ] || [ ! -s "$rwo-r.fp" ] || [ ! -s "$rwo-f.fp" ]; then
-			fail "a load against a straight run ($rw): a run failed (exit $r1 $r2 $r3); see build/gate/engine-load-$rw-*.out"
-		elif [ "$rw" = opengl ] && { [ "${rebuilt% *}" = 0 ] || [ "${rebuilt#* }" = 0 ]; }; then
-			fail "a load against a straight run ($rw): the GL renderer did not make its objects again after a load (rewound, fresh process: $rebuilt times); see build/gate/engine-load-$rw-*.out"
-		elif ! cmp -s "$rwo-s.fp" "$rwo-r.fp" || ! cmp -s "$rwo-s.fp" "$rwo-f.fp"; then
-			fail "a load against a straight run ($rw): the Vita's memory differs after the load - rewound: $(python3 "$here/tests/memory-blocks.py" "$rwo-s.fp" "$rwo-r.fp"); fresh process: $(python3 "$here/tests/memory-blocks.py" "$rwo-s.fp" "$rwo-f.fp")"
-		elif ! cmp -s "$rwo-s.tga" "$rwo-r.tga" || ! cmp -s "$rwo-s.tga" "$rwo-f.tga" || cmp -s "$rwo-s.tga" "$rwo-50.tga"; then
+		crun_game "$pkg" "$apps/threadtest.vpk" "$work/engine.movie" --gpu --settings "$rws" --frames 60 --greenzone 32768 \
+			--greenzone-period 10 --rewind-loop 0,1 --final-screenshot "$rwo-0.tga" --dump Memory="$rwo-0.fp" >"$rwo-0.out" 2>&1
+		r4=$?
+		rebuilt="$(grep -ac 'chimera: GL ring buffer mappings: ' "$rwo-r.out") $(grep -ac 'chimera: GL ring buffer mappings: ' "$rwo-f.out") $(grep -ac 'chimera: GL ring buffer mappings: ' "$rwo-0.out")"
+		if [ "$r1 $r2 $r3 $r4" != "0 0 0 0" ] || [ ! -s "$rwo-s.fp" ] || [ ! -s "$rwo-r.fp" ] || [ ! -s "$rwo-f.fp" ] || [ ! -s "$rwo-0.fp" ]; then
+			fail "a load against a straight run ($rw): a run failed (exit $r1 $r2 $r3 $r4); see build/gate/engine-load-$rw-*.out"
+		elif [ "$rw" = opengl ] && case " $rebuilt " in *" 0 "*) true ;; *) false ;; esac; then
+			fail "a load against a straight run ($rw): the GL renderer did not make its objects again after a load (rewound to 30, fresh process, rewound to 0: $rebuilt times); see build/gate/engine-load-$rw-*.out"
+		elif ! cmp -s "$rwo-s.fp" "$rwo-r.fp" || ! cmp -s "$rwo-s.fp" "$rwo-f.fp" || ! cmp -s "$rwo-s.fp" "$rwo-0.fp"; then
+			fail "a load against a straight run ($rw): the Vita's memory differs after the load - rewound to 30: $(python3 "$here/tests/memory-blocks.py" "$rwo-s.fp" "$rwo-r.fp"); fresh process: $(python3 "$here/tests/memory-blocks.py" "$rwo-s.fp" "$rwo-f.fp"); rewound to 0: $(python3 "$here/tests/memory-blocks.py" "$rwo-s.fp" "$rwo-0.fp")"
+		elif ! cmp -s "$rwo-s.tga" "$rwo-r.tga" || ! cmp -s "$rwo-s.tga" "$rwo-f.tga" || ! cmp -s "$rwo-s.tga" "$rwo-0.tga" || cmp -s "$rwo-s.tga" "$rwo-50.tga"; then
 			fail "a load against a straight run ($rw): the last picture is not the straight run's, or is frame 50's; see build/gate/engine-load-$rw-*.tga"
 		else
-			pass "a load against a straight run ($rw): threadtest's memory and last picture after 60 frames are the same with a rewind to frame 30 and in a fresh process from it"
+			pass "a load against a straight run ($rw): threadtest's memory and last picture after 60 frames are the same with a rewind to frame 30, in a fresh process from it, and with a rewind to frame 0"
 		fi
 	done
 	# Internal Resolution through the engine: the setting as a project gives

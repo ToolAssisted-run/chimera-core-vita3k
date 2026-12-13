@@ -1576,3 +1576,139 @@ game was not given), the new legs among the passed, in 2,188 seconds with
 the build. Chimera's package tests: 28 passed, 0 failed. Not proved: a real
 card (only llvmpipe and lavapipe), Windows or macOS, and anything about NGS
 or objects made after a load beyond what is said above.
+
+## 2026-12-13: a load of the earliest state leaves the Vita's memory a straight run's too
+
+Patch 0019 (the section above) fixed one case of this. A load before the app
+had made its GPU and sound objects showed more of the same: after the load
+the Vita's memory was not that of a run with no load, while the picture was
+the same. TAStudio puts frame 0 back very often, so this is the load that
+matters most.
+
+How it was counted. chimera-run counts frames from 0: `--save-state 0=<f>`
+keeps the machine after one frame, and a fresh process that loads it and
+plays `--frames 199` ends where a straight run of 200 does. A fresh process
+does not wind the movie forward with the state, so the fresh-process runs
+of Alien Shooter use a movie with nothing pressed (with the test's movie of
+presses, 26 to 40 blocks differed with either package, which is the input,
+not this). A rewind in the process (`--rewind-loop 0,1`) has no count to get
+wrong.
+
+What differed, with the package from main (930307c), on threadtest (200
+frames, System Software `none`) and Alien Shooter (600 frames, `fonts`). The
+bytes were counted in rewinds played with the test's movie of presses; the
+blocks with nothing pressed are the same but where the table says:
+
+| run | OpenGL | Vulkan |
+|---|---|---|
+| threadtest, rewind to frame 0 or 1 | 100 bytes: 2 at 0x80149000, 98 from 0x88000820 to 0x88000b0a | 106 bytes: 3 at 0x80149000, 103 from 0x88000408 to 0x88000b0a |
+| threadtest, fresh process from frame 0 or 1, or a load at 60 | none | none |
+| Alien Shooter, rewind to frame 0 | 7 blocks, 2,137 bytes | 4 blocks, 2,676 bytes |
+| Alien Shooter, fresh process from frame 0 | 7 blocks | 7 blocks |
+| Alien Shooter, rewind to frame 100 | 1 block, 12 bytes from 0x82332138 | 2 blocks, 20 bytes (nothing pressed: 1 block) |
+| Alien Shooter, fresh process from frame 100 (nothing pressed) | 1 block | 1 block |
+| Alien Shooter, a load at frame 300 | none | none |
+
+Every differing word is an address on the emulator's heap (0x36f0...). The
+objects, found from their layout:
+
+- 0x80149000: threadtest's GXM render target (960 by 544, one scene). Its
+  first field is the emulator's own render target, a `unique_ptr`.
+- 0x88000820 to 0x88000b0a: threadtest's GXM shader patcher (two `std::map`
+  caches of programs) and the vertex and fragment programs it made (two
+  `std::vector`s and a `unique_ptr` each). vita2d gives libgxm this memory
+  from the app's own heap. The word at 0x88000408, which differs with Vulkan
+  only, was not traced to its field; it is the same after the change.
+- Alien Shooter's 0x801e0000, 0x82010000 and 0x82030000: the same GXM
+  objects. 0x82130000: its NGS system (a `std::deque` of pending operations
+  and `std::vector`s). 0x82330000, 0x833d0000 and 0x833e0000: its NGS racks
+  and voices (each voice's modules, patches, inputs, lock and products). The
+  products at 0x82332138 are the case the section above left open: the
+  pointers to the sound a voice's modules made in the last update.
+
+These are C++ objects Vita3K builds inside memory the app gave it. The
+emulator's heap is in every savestate, so an object made before the state was
+saved holds the same addresses in both runs. One made after the load does
+not: the heap after a load is laid out differently from a straight run's.
+At frame 0 or 1 none of these objects exists yet, so every one is made after
+the load; by frame 300 Alien Shooter has made them all, and only the voices'
+products, written at every sound update, still showed at frame 100. A fresh
+process from threadtest's frame 0 lays its heap out as the straight run did
+and shows nothing; why an in-process rewind does not was not looked into.
+
+Can the game read them. The app gave this memory to libgxm and libngs, which
+on a Vita keep their own opaque data there; an app has no reason to read it,
+and in the machine only the emulator does. So nothing desynced, but RAM
+Search, RAM Watch, Lua and any comparison of the Vita's memory saw it.
+
+Patch 0020 keeps those members off the Vita's memory. `chimera/off_guest.h`
+holds `OffGuest<T>`: the T lives on the emulator's heap, in a table keyed by
+the member's own address, which is an address in the Vita's memory and the
+same in every run. The heap is in every savestate, so a load brings the table
+back with the machine; nothing is in invisible memory. The member keeps the
+size and alignment of what it replaces, so every structure keeps its layout
+and every size the app is told stays the same; its bytes in the Vita's memory
+are always zero. It reads like the T, so the emulator's code is unchanged but
+for three lines. Held this way:
+
+- GXM: a context's renderer context, its command list ranges and current
+  command list; a render target's renderer object; a shader patcher's two
+  program caches; a vertex program's streams, attributes and renderer
+  program; a fragment program's renderer program.
+- NGS: a system's racks and its scheduler's queue and pending operations; a
+  rack's voices and modules; a voice's modules' data, patches, inputs, lock
+  and products; the block list of the memory a system or rack hands out.
+
+Measured on jaffanator01 with Chimera 414da0c9, miniBox d675069, GCC 14.2,
+llvmpipe and lavapipe (Mesa, software; no real card):
+
+- threadtest, 200 frames: no block differs after a rewind to frame 0, 1 or
+  60, or in a fresh process from them, with either renderer.
+- Alien Shooter, 600 frames, nothing pressed: no block differs after a
+  rewind to frame 0, 100 or 300, or in a fresh process from them, with either
+  renderer. With the test's movie of presses the rewinds are the same too.
+- Speed, Alien Shooter, 600 frames with OpenGL, three rounds alternating,
+  the process's start included, on a shared machine whose load average rose
+  from about 36 to 127 during them: drawn, 18.0, 17.9 and 21.0 s before and 18.1,
+  20.5 and 21.4 s after; a seek over the same frames (not drawn, storing
+  states on the way), 37.8, 41.4 and 43.3 s before and 37.4, 42.9 and 49.6 s
+  after. The first round, on the quietest machine, is the same within 0.4 s.
+- The gate's leg "a load against a straight run" now also rewinds to frame
+  0. With the package from main it fails with both renderers: `FAIL a load
+  against a straight run (opengl): the Vita's memory differs after the load
+  - rewound to 30: 0 of 65536 blocks differ; fresh process: 0 of 65536 blocks
+  differ; rewound to 0: 2 of 65536 blocks differ: 0x80140000 0x88000000`, and
+  the same with Vulkan. With the change it passes. The leg takes 94 seconds.
+- The test script, with Alien Shooter, Alien Breed, Fruit Ninja, Geometry
+  Wars 3 and both system software files copied into the content folder: 79
+  passed, 0 failed, 2 skipped (both Dead or Alive 5 Plus, whose game was not
+  given), in 2,162 seconds. The test count is the same as before: the leg
+  checks one more load.
+- Chimera's package tests: 28 passed, 0 failed.
+
+Not proved: a real card (only llvmpipe and lavapipe), Windows or macOS, and
+loads in games other than Alien Shooter (the other three ran only in the
+test script's legs).
+
+A state saved by an older package does not carry these members over: it
+holds them in the Vita's memory, and this package looks for them in its
+table, where it finds none and starts them empty (no renderer objects, no
+cached programs, no voices' data). What a game does after such a load was
+not tried. A project names the core version it was made with, and
+chimera-run refuses a package of another version unless told to
+(`--allow-core-mismatch`). Patch 0018 changed what a state holds in the same
+way.
+
+What still differs, not changed here:
+
+- A deferred GXM context's command lists: `sceGxmEndCommandList` writes a
+  pointer to the emulator's list into the app's `SceGxmCommandList`, and the
+  list itself is built in the app's memory with pointers to commands on the
+  emulator's heap. A list made after a load would differ. Whether any of the
+  content here uses deferred contexts was not checked.
+- A GXM context holds a reference to the emulator's GXM lock, an address on
+  the heap made when the emulator starts, so the same in every run.
+- A whole state stored after a load is still not the one stored without:
+  the emulator's heap differs, because the renderer makes its objects again.
+  TAStudio's State History Integrity Check sees that. It waits on a decision
+  of the owner's and is not changed here.
