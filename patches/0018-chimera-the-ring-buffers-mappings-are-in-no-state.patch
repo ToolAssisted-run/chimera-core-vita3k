@@ -1,0 +1,235 @@
+diff --git a/vita3k/renderer/include/renderer/gl/ring_buffer.h b/vita3k/renderer/include/renderer/gl/ring_buffer.h
+--- a/vita3k/renderer/include/renderer/gl/ring_buffer.h
++++ b/vita3k/renderer/include/renderer/gl/ring_buffer.h
+@@ -30,7 +30,37 @@
+     GLObjectArray<1> buffer_;
+     Fence safe_segment_consumed_fence_;
+ 
++#ifdef CHIMERA
++    // Chimera: where the driver mapped the buffer. The map is persistent and
++    // coherent, and through Chimera's GPU bridge such a map is the driver's own
++    // pointer: another address in every process. Held here, it made two
++    // processes that played the same frames store different states. It is kept
++    // in no savestate, in a table by this member's address (ring_buffer.cpp),
++    // and the object holds none of it. A load makes the renderer again
++    // (chimera_rebuild), which empties the table first and maps the buffers
++    // again.
++    struct InvisiblePointer {
++        explicit InvisiblePointer(std::uint8_t *p) {
++            set(p);
++        }
++        InvisiblePointer(const InvisiblePointer &) = delete;
++        InvisiblePointer &operator=(const InvisiblePointer &) = delete;
++        ~InvisiblePointer() {
++            set(nullptr);
++        }
++        std::uint8_t *get() const;
++        void set(std::uint8_t *p);
++        InvisiblePointer &operator=(std::uint8_t *p) {
++            set(p);
++            return *this;
++        }
++        operator std::uint8_t *() const {
++            return get();
++        }
++    } base_;
++#else
+     std::uint8_t *base_;
++#endif
+     std::size_t cursor_;
+     std::size_t capacity_;
+ 
+@@ -42,6 +72,15 @@
+     explicit RingBuffer(GLenum purpose, const std::size_t capacity);
+     ~RingBuffer();
+ 
++#ifdef CHIMERA
++    // Chimera: forgetting every mapping in the table (the renderer does it
++    // when a load has replaced its context, before it drops anything), and a
++    // line on standard error: how many it forgot, how many there are now, and
++    // the most there have been in this process.
++    static void chimera_forget_mappings();
++    static void chimera_report_mappings();
++#endif
++
+     // Allocate new data from ring buffer, return offset of the data resided in the buffer
+     // In case the data is full, it will wait for fence to notify previous draw commands has finished on previous buffer part
+     // and then reset the cursor
+diff --git a/vita3k/renderer/src/gl/renderer.cpp b/vita3k/renderer/src/gl/renderer.cpp
+--- a/vita3k/renderer/src/gl/renderer.cpp
++++ b/vita3k/renderer/src/gl/renderer.cpp
+@@ -394,6 +394,15 @@
+ // writes to its own, and a state holds every picture.
+ void GLState::chimera_rebuild() {
+     LOG_INFO("The GL context moved (a state was loaded): rebuilding every GL object");
++    // The ring buffers' mappings, which states do not hold (ring_buffer.h),
++    // were the old context's, which is gone: they are forgotten BEFORE anything
++    // is dropped, so the drop unmaps nothing. After a load the ring buffers
++    // dropped are the loaded state's, and the table knows them only by
++    // address: kept, it would hand one the mapping of another object that
++    // stood at the same address in this process before the load. Every ring
++    // buffer is made again below and maps its buffer again when it is next
++    // used.
++    RingBuffer::chimera_forget_mappings();
+     g_fence_forget = true;
+     program_cache.clear();
+     fragment_shader_cache.clear();
+@@ -424,6 +433,7 @@
+         c->chimera_make();
+     for (GLRenderTarget *rt : live_render_targets())
+         make_render_target_objects(*this, rt);
++    RingBuffer::chimera_report_mappings();
+ }
+ #endif
+ 
+diff --git a/vita3k/renderer/src/gl/ring_buffer.cpp b/vita3k/renderer/src/gl/ring_buffer.cpp
+--- a/vita3k/renderer/src/gl/ring_buffer.cpp
++++ b/vita3k/renderer/src/gl/ring_buffer.cpp
+@@ -22,8 +22,147 @@
+ #include <util/align.h>
+ #include <util/log.h>
+ 
++#ifdef CHIMERA
++#include <cstdint>
++#include <cstdlib>
++#include <unistd.h>
++
++// Chimera: memory no savestate holds (the guest's .ldata.invis section,
++// miniBox's ECL_INVISIBLE). The native reference has no savestates.
++#ifdef CHIMERA_GUEST
++#define CHIMERA_IN_NO_STATE __attribute__((section(".ldata.invis")))
++#else
++#define CHIMERA_IN_NO_STATE
++#endif
++
++namespace {
++// Chimera: the ring buffers' mappings, by the address of the member that owns
++// each (a guest address, the same in every run of the same frames). A slot
++// holds a mapping only while the buffer is mapped: the buffer going away frees
++// the slot, and the renderer empties the table when a load has replaced its
++// context. A renderer context has six ring buffers and a game a few contexts,
++// so the table never fills; if it ever did, the emulator stops with an error
++// that names it rather than give a buffer another's mapping.
++struct ChimeraMapping {
++    const void *key;
++    std::uint8_t *value;
++};
++constexpr std::size_t CHIMERA_MAPPING_SLOTS = 1024;
++CHIMERA_IN_NO_STATE ChimeraMapping chimera_mappings[CHIMERA_MAPPING_SLOTS];
++CHIMERA_IN_NO_STATE std::size_t chimera_mappings_in_use;
++CHIMERA_IN_NO_STATE std::size_t chimera_mappings_most;
++CHIMERA_IN_NO_STATE std::size_t chimera_mappings_forgotten; // by the last chimera_forget_mappings
++
++// The report's line is put together here and written to standard error as it
++// is: printf would leave its digits on the stack, which a state holds, and the
++// number forgotten depends on what this process did before the load. Not the
++// log, which is the machine's memory.
++CHIMERA_IN_NO_STATE char chimera_line[160];
++
++std::size_t chimera_put(std::size_t at, const char *text) {
++    while (*text && at < sizeof(chimera_line))
++        chimera_line[at++] = *text++;
++    return at;
++}
++
++std::size_t chimera_put_number(std::size_t at, std::size_t n) {
++    std::size_t digits = 1;
++    for (std::size_t m = n; m >= 10; m /= 10)
++        digits++;
++    if (at + digits > sizeof(chimera_line))
++        return at;
++    for (std::size_t i = digits; i-- > 0; n /= 10)
++        chimera_line[at + i] = static_cast<char>('0' + n % 10);
++    return at + digits;
++}
++
++std::size_t chimera_home(const void *key) {
++    return (reinterpret_cast<std::uintptr_t>(key) >> 4) % CHIMERA_MAPPING_SLOTS;
++}
++
++// the slot that holds key; nullptr if none does
++ChimeraMapping *chimera_find(const void *key) {
++    for (std::size_t n = 0, i = chimera_home(key); n < CHIMERA_MAPPING_SLOTS; n++, i = (i + 1) % CHIMERA_MAPPING_SLOTS) {
++        if (chimera_mappings[i].key == key)
++            return &chimera_mappings[i];
++        if (!chimera_mappings[i].key)
++            return nullptr;
++    }
++    return nullptr;
++}
++
++void chimera_insert(const void *key, std::uint8_t *value) {
++    for (std::size_t n = 0, i = chimera_home(key); n < CHIMERA_MAPPING_SLOTS; n++, i = (i + 1) % CHIMERA_MAPPING_SLOTS) {
++        if (!chimera_mappings[i].key) {
++            chimera_mappings[i] = { key, value };
++            if (++chimera_mappings_in_use > chimera_mappings_most)
++                chimera_mappings_most = chimera_mappings_in_use;
++            return;
++        }
++    }
++    static const char full[] = "chimera: the GL ring buffers' mapping table is full (1024 slots): a mapped ring buffer was never unmapped\n";
++    [[maybe_unused]] const ssize_t written = ::write(2, full, sizeof(full) - 1);
++    std::abort();
++}
++
++// Frees a slot. Linear probing finds a key by walking from its home slot to
++// the first empty one, so the entries after the freed slot that could not sit
++// in their own home slot are moved back into the gap (backward shift): no
++// entry is ever left behind an empty slot.
++void chimera_erase(ChimeraMapping *slot) {
++    std::size_t gap = static_cast<std::size_t>(slot - chimera_mappings);
++    for (std::size_t j = (gap + 1) % CHIMERA_MAPPING_SLOTS; chimera_mappings[j].key; j = (j + 1) % CHIMERA_MAPPING_SLOTS) {
++        const std::size_t home = chimera_home(chimera_mappings[j].key);
++        // home cyclically in (gap, j]: the entry is found where it is
++        const bool stays = gap <= j ? (gap < home && home <= j) : (gap < home || home <= j);
++        if (!stays) {
++            chimera_mappings[gap] = chimera_mappings[j];
++            gap = j;
++        }
++    }
++    chimera_mappings[gap] = { nullptr, nullptr };
++    chimera_mappings_in_use--;
++}
++} // namespace
++#endif
++
+ namespace renderer::gl {
+ 
++#ifdef CHIMERA
++std::uint8_t *RingBuffer::InvisiblePointer::get() const {
++    const ChimeraMapping *slot = chimera_find(this);
++    return slot ? slot->value : nullptr;
++}
++
++void RingBuffer::InvisiblePointer::set(std::uint8_t *p) {
++    ChimeraMapping *slot = chimera_find(this);
++    if (p && slot)
++        slot->value = p;
++    else if (p)
++        chimera_insert(this, p);
++    else if (slot)
++        chimera_erase(slot);
++}
++
++void RingBuffer::chimera_forget_mappings() {
++    for (ChimeraMapping &slot : chimera_mappings)
++        slot = { nullptr, nullptr };
++    chimera_mappings_forgotten = chimera_mappings_in_use;
++    chimera_mappings_in_use = 0;
++}
++
++void RingBuffer::chimera_report_mappings() {
++    std::size_t at = chimera_put(0, "chimera: GL ring buffer mappings: ");
++    at = chimera_put_number(at, chimera_mappings_forgotten);
++    at = chimera_put(at, " of the old context forgotten, ");
++    at = chimera_put_number(at, chimera_mappings_in_use);
++    at = chimera_put(at, " now, ");
++    at = chimera_put_number(at, chimera_mappings_most);
++    at = chimera_put(at, " at most\n");
++    [[maybe_unused]] const ssize_t written = ::write(2, chimera_line, at);
++}
++#endif
++
+ RingBuffer::RingBuffer(GLenum purpose, const std::size_t capacity)
+     : base_(nullptr)
+     , cursor_(0)

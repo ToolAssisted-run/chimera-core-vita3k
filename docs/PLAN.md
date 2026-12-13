@@ -1354,3 +1354,100 @@ into.
 
 Tested: only the runs above. Only a comment in `waterbox/run-gate.sh`
 changed, so the gate was not run.
+
+## 2026-12-13: the ring buffers' mappings are in no savestate, and the gate checks Turbo states with OpenGL
+
+The OpenGL renderer's six ring buffers (`RingBuffer`) keep the address at
+which the GL driver mapped each one (`base_`, a persistent and coherent
+map). Through Chimera's GPU bridge that is the driver's own pointer, a
+different address in every process, so states held it and the turbo states
+check with OpenGL passed only when the driver happened to give the same
+addresses again (above).
+
+Two ways out were weighed:
+
+- Not mapping persistently. Vita3K has no such path: on Android it maps the
+  same way (`GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT`), only the
+  buffer's storage is made differently. Writing one would mean mapping and
+  unmapping around every draw, a change to how the renderer works.
+- Keeping the pointer out of states. Taken: patch 0018. `base_` is now a
+  small class (`InvisiblePointer`, `ring_buffer.h`) that holds nothing
+  itself: the pointer lives in a table in memory no state holds (miniBox's
+  `ECL_INVISIBLE`), found by the member's address, which is a guest
+  address and the same in every run of the same frames.
+
+The table has 1024 slots, open addressing with linear probing. A slot is
+freed when the ring buffer goes away, by moving back the entries after it
+(backward shift), so a lookup never stops at a hole. After a load the
+renderer makes every GL object again (`chimera_rebuild`); it now empties
+the table first, BEFORE it drops the ring buffers, so dropping the loaded
+state's buffers unmaps nothing of the old context and finds nothing another
+object left at the same address. The buffers are made again and map their
+storage again when they are next used. A full table stops the emulator with
+an error that names it. After each rebuild a line on standard error says how
+many mappings were forgotten, how many there are now and the most there have
+been (`chimera: GL ring buffer mappings: ...`); it is put together in
+invisible memory and written with `write`, because `printf` leaves its
+digits on the stack, which a state holds.
+
+Measured on jaffanator01 with Chimera 414da0c9, llvmpipe and lavapipe
+(Mesa 25.2.8, no real card), threadtest, a movie of 60 frames with nothing
+pressed, `chimera-run --gpu --check-turbo-states 20,40` with OpenGL, five
+times each:
+
+- package from main (6b0c491): the same in 1 run of 5; the others differ by
+  3 bytes in 1 place or 6 bytes in 2 places. Two processes, every frame
+  drawn: the states at frames 20 and 40 are 22 bytes apart.
+- with patch 0018: the same in 5 runs of 5, 3 rebuilds in each (6 mappings
+  forgotten, 0 right after, as the buffers map when next used; 6 at most).
+  Two processes: 0 bytes apart at frames 20 and 40.
+- Speed, three rounds each, alternating: 60 frames played drawn in 4.0 to
+  4.1 s before and 4.2 s after (the process's start included); the check's
+  4 runs of 40 frames in 9.3 to 9.4 s before and 9.2 to 9.4 s after.
+
+A stress run, with a copy of `chimera-run` that keeps a state every 10
+frames and then loads 400 of them at random, each followed by two frames
+drawn, then the earliest and the movie to the end (threadtest, 120 frames):
+401 rebuilds, 6 mappings forgotten in each, 6 at most, and the whole state
+at frame 120 the same, to the byte, as that of a run that loads the earliest
+state once. The process's peak memory is 5,736,112 KiB against 5,706,592 KiB
+(the kept states, 327 MB each, are most of both). The Vita's memory at frame
+120 against a straight run: the same but for the two 64 KiB blocks at
+0x70000000 and 0x70010000 that any run with a load differs in (2026-12-12,
+above; the package from main too).
+
+The same with a game kept outside the repository (Alien Shooter, with
+`PSP2UPDAT.PUP`, 600 frames with nothing pressed, a state every 40 frames,
+400 loads): 401 rebuilds, 5 mappings forgotten in 344 of them and none in
+the other 57, 5 at most; the whole state at frame 600 the same as the
+one-load run's. Against a straight run nine 64 KiB
+blocks of the Vita's memory differ (0x70000000 to 0x70070000, and
+0x82130000), and the package from main differs in the same nine, so that is
+not this change. With the package from main, 50 loads instead of one leave
+the state 21 bytes apart in 5 places: the ring buffers' pointers.
+
+The gate has a new leg: the same check with OpenGL, beside the Vulkan one.
+It fails when no GL context was given, and when the renderer did not make
+its objects again after each of the check's three loads (fewer than three
+`chimera: GL ring buffer mappings` lines): it never started on the
+context, or stopped. Broken on purpose (the table in memory states hold),
+the check differed in 1 run of 3 and the leg failed naming the table:
+`FAIL Turbo seek's states in chimera-run (OpenGL, exit 2): frame 20:
+differs: 3 bytes of memory in 1 place 0x36f04893fa9, 3 bytes: (anonymous
+namespace)::chimera_mappings + 0x1b09`. Like the package from main, a
+broken core can pass it when the driver hands out the same addresses
+again. With `CHIMERA_NO_GPU=1` the leg fails as `no GL context was given`.
+The branch for a renderer that stopped was not seen to fail.
+
+Tested (jaffanator01, GCC 14.2, Chimera 414da0c9, llvmpipe and lavapipe),
+with the games and both system software files in the content folder: the
+test script 76 passed, 0 failed, 2 skipped (both Dead or Alive 5 Plus, whose
+game was not given), the new leg among the passed, and the legs that load a
+state before every frame with OpenGL (100 rebuilds in 100 frames). That was
+its second run, with `-n`: the first, which built everything (the package
+the same, sha1 4c35138), failed 10 legs whose native and sandbox runs
+differed only in the game's file name, because the content folder held
+links and the native reference names the file a link points to; with
+copies the same legs pass. Chimera's package tests: 0 failed. Not proved:
+no real card, only llvmpipe; not Windows or macOS; a full table was never
+made on purpose (it would need another build).

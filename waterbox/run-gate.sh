@@ -417,14 +417,12 @@ if [ -x "$engine" ] && [ -f "$pkg" ]; then
 	# A Turbo seek's states are those of frames drawn: Chimera's turbo states
 	# check plays threadtest drawn and not drawn (as a Turbo seek runs it),
 	# each from the same loaded state, and compares the states at frames 20
-	# and 40 byte for byte (the picture changes every 10 frames). On the GPU,
-	# with the Vulkan renderer (lavapipe on a runner): after every load Chimera
-	# gives the renderer a new context, and the core keeps its id out of its
-	# states. Not with OpenGL: its six ring buffers keep the address at which
-	# the GL driver mapped each one (a persistent, coherent map, which
-	# Chimera's GPU bridge hands over as the driver's own pointer), and after
-	# a load they are mapped again, sometimes at another address
-	# (docs/PLAN.md, 2026-12-13).
+	# and 40 byte for byte (the picture changes every 10 frames). On the GPU
+	# (lavapipe and llvmpipe on a runner): after every load Chimera gives the
+	# renderer a new context, and the core keeps its id out of its states.
+	# With the Vulkan renderer first, then with OpenGL, whose six ring buffers
+	# keep the address at which the GL driver mapped each one out of states
+	# (patch 0018; docs/PLAN.md, 2026-12-13).
 	crun_game "$pkg" "$apps/threadtest.vpk" "$work/engine.movie" --gpu --settings '{"renderer":"vulkan-hw"}' \
 		--check-turbo-states 20,40 >"$work/engine-turbo.out" 2>&1
 	r=$?
@@ -432,6 +430,25 @@ if [ -x "$engine" ] && [ -f "$pkg" ]; then
 		pass "Turbo seek's states in chimera-run (Vulkan): threadtest's states at frames 20 and 40 are the same bytes drawn and not drawn"
 	else
 		fail "Turbo seek's states in chimera-run (Vulkan, exit $r): $(grep -m1 ': differs' "$work/engine-turbo.out" | cut -c14-) $(grep -m1 '^turbo-states   ' "$work/engine-turbo.out" | cut -c16-120); see build/gate/engine-turbo.out"
+	fi
+	# The same with OpenGL. The check loads a state three times, and after
+	# each load the GL renderer makes its objects again on the new context and
+	# says so on standard error ("chimera: GL ring buffer mappings: ...",
+	# patch 0018). Fewer than three such lines means the renderer never
+	# started on a context Chimera gave it, or stopped during the check: that
+	# fails, whatever the states say.
+	crun_game "$pkg" "$apps/threadtest.vpk" "$work/engine.movie" --gpu --settings '{"renderer":"opengl-hw"}' \
+		--check-turbo-states 20,40 >"$work/engine-turbo-gl.out" 2>&1
+	r=$?
+	gl_rebuilds=$(grep -ac 'chimera: GL ring buffer mappings: ' "$work/engine-turbo-gl.out")
+	if ! grep -aq '^chimera gl: [0-9]' "$work/engine-turbo-gl.out"; then
+		fail "Turbo seek's states in chimera-run (OpenGL, exit $r): no GL context was given: $(grep -a -m1 -E '^chimera gl: |no GPU' "$work/engine-turbo-gl.out" | cut -c1-120); see build/gate/engine-turbo-gl.out"
+	elif [ "$gl_rebuilds" -lt 3 ]; then
+		fail "Turbo seek's states in chimera-run (OpenGL, exit $r): the GL renderer made its objects again after $gl_rebuilds of the check's 3 loads: it never started on the context, or it stopped; see build/gate/engine-turbo-gl.out"
+	elif [ "$r" = 0 ] && [ "$(grep -c ': the same' "$work/engine-turbo-gl.out")" = 2 ]; then
+		pass "Turbo seek's states in chimera-run (OpenGL): threadtest's states at frames 20 and 40 are the same bytes drawn and not drawn"
+	else
+		fail "Turbo seek's states in chimera-run (OpenGL, exit $r): $(grep -m1 ': differs' "$work/engine-turbo-gl.out" | cut -c14-) $(grep -m1 '^turbo-states   ' "$work/engine-turbo-gl.out" | cut -c16-120); see build/gate/engine-turbo-gl.out"
 	fi
 	# Internal Resolution through the engine: the setting as a project gives
 	# it, the picture as the frontend takes it - bigger than the screen, which
