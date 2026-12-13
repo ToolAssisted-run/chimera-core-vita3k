@@ -1451,3 +1451,128 @@ links and the native reference names the file a link points to; with
 copies the same legs pass. Chimera's package tests: 0 failed. Not proved:
 no real card, only llvmpipe; not Windows or macOS; a full table was never
 made on purpose (it would need another build).
+
+## 2026-12-13: after a load the Vita's memory is a straight run's again
+
+After any state load, a rewind in the same process or a state carried into
+a fresh one, the Vita's memory at the end of a run was not that of a run
+with no load: two 64 KiB blocks, at 0x70000000 and 0x70010000, with
+threadtest, and up to nine with Alien Shooter (the sections above). The
+picture was the same. This is what they were.
+
+First the frame count. chimera-run counts frames from 0, so `--save-state
+59=<file>` keeps the state after 60 frames, and a fresh process that loads
+it and plays `--frames 60` ends after frame 120, as the straight run does.
+Played one frame too many, 43 to 45 blocks differ, the picture among them;
+with the right count, only the two. A rewind in the process (`--rewind-loop
+60,1`) has no count to get wrong and differs in the same two blocks.
+
+What the blocks are. Vita3K puts an app's first uncached memory block at
+0x70000000 (`USER_UNCACHED_BASE` in `SceSysmemForDriver.h`). Threadtest
+draws with vita2d, which asks first for its GXM VDM ring buffer: 128 KiB
+(`SCE_GXM_DEFAULT_VDM_RING_BUFFER_SIZE`), the two blocks. On a Vita, libgxm
+writes the GPU's commands there. Vita3K's immediate context kept its own
+commands there instead (`renderer::Command`, 56 bytes each, 2,340 of them in
+128 KiB), and the first command of a scene (`SetContext`) holds two
+pointers to copies of the scene's colour and depth surfaces, which
+`sceGxmBeginScene` makes on the emulator's heap. Every byte that differed
+was in those pointers:
+
+- threadtest, 120 frames, a load at frame 60: 19 bytes with OpenGL and 24
+  with Vulkan, in the `SetContext` commands of the last 4 frames, which the
+  ring still holds (about 516 commands a frame).
+- Alien Shooter (a game kept outside the repository), 600 frames with
+  nothing pressed, a load at frame 300: 1,428 bytes in 295 commands of its
+  ring, from 0x70000000 to 0x7007ffff (OpenGL). With a load at frame 40
+  or 100, some are in commands of other kinds (`SetState`,
+  `SyncSurfaceData`) that were written over an older `SetContext` and left
+  its pointers in the bytes they do not use.
+
+Why a load changes them. After a load the renderer makes every GL or
+Vulkan object again (patches 0005 and 0013). That frees and allocates on
+the heap the surface copies come from, so copies made after the load are at
+other addresses than in a run with no load. The whole state shows it as
+well: at frame 120 of threadtest (OpenGL), a state stored after a load
+differs from a straight run's in 11.6 million bytes in about 25,000 places
+and is 135,168 bytes bigger, while two straight runs store the same state,
+and so do two fresh processes that load the same state. Nothing kept in
+invisible memory takes part.
+
+Can the game read them. The ring is memory the app gave libgxm for the
+GPU. The app can read it, but has no reason to, and on a Vita it holds the
+GPU's commands, nothing like these. In the machine only the renderer reads
+the pointers, to draw the scene. So they cause no desync, but RAM Search,
+RAM Watch, Lua and any comparison of the Vita's memory saw them. The
+package from main (5c2ddc6) and the published one (nightly 2026-12-12,
+87007e24) both show them: with OpenGL, 19 bytes in the same 4 commands of
+threadtest.
+
+Patch 0019 puts an immediate context's commands on the emulator's heap, as
+Vita3K already does when the ring is full (`FLAG_FROM_HOST`). The emulator
+then writes nothing into the ring buffer. A deferred context already kept
+its commands on the heap.
+
+Measured on jaffanator01 with Chimera 414da0c9, llvmpipe and lavapipe (Mesa
+25.2.8, software; no real card):
+
+- threadtest, 120 frames, a load at frame 60, in the same process and in a
+  fresh one: the Vita's memory is the same as a straight run's with both
+  renderers (2 blocks before). A state at frame 120 of a straight run is
+  327,265,276 bytes with OpenGL (327,216,124 before): the commands are on
+  the heap now.
+- Alien Shooter, 600 frames, OpenGL: the same as a straight run after a
+  load at frame 40, 200, 300 or 500, and in a fresh process from frame 300
+  (before: 8, 8, 6, 3 and 6 blocks); Vulkan: the same after a load at
+  frame 300 and in a fresh process from it (not run before the change).
+- After a load at frame 100, one block of Alien Shooter still differs, with
+  both renderers: 0x82330000 (below).
+- Speed, Alien Shooter, 600 frames with OpenGL, three rounds alternating,
+  the process's start included: not drawn (as a Turbo seek plays them) 18.4
+  to 19.1 s before and 19.0 to 19.1 s after, but for one run of 23.7 s on a
+  machine other jobs were using; drawn, 19.8 to 20.1 s before and 19.9 to
+  20.3 s after.
+
+What still differs, not changed here:
+
+- NGS, the Vita's sound library, keeps each voice in memory the app gave
+  it, and a voice's `products` (four entries of 16 bytes) hold pointers to
+  its sound buffers on the emulator's heap (`ngs/include/ngs/system.h`; set
+  by the player, ATRAC9 and mixer modules at every update). A buffer made
+  after a load is at another address. That is the block at 0x82330000:
+  with the package from main and OpenGL, 16 bytes at 0x82332138, one
+  pointer in all four entries, 0x36f07bcc2e0 in the straight run and
+  0x36f06ba0bc0 after the load. As with GXM, the app has no reason to
+  read it. Keeping it off the Vita's memory means moving `products` into a
+  table on the heap, a change to Vita3K's NGS that no homebrew here can
+  test (none of the test apps uses NGS).
+- Other objects Vita3K builds in the app's memory hold heap pointers too:
+  GXM programs, render targets and contexts, and a deferred context's
+  command lists. One made after a load differs the same way. None did in
+  these runs.
+- A whole state stored after a load is not the one stored without (above).
+  The difference is in the emulator's heap, not in the Vita's memory, and
+  it comes from making the renderer again; a check that compares whole
+  states (TAStudio's state history check) would see it. That is beyond
+  this change and was not looked into for other cores.
+
+The gate has a new leg, "a load against a straight run": threadtest played
+for 60 frames straight, again with a rewind to frame 30 in the same
+process, and from the state after frame 30 in a fresh process, with each
+renderer. The Vita's memory after the last frame must be the same in all
+three, and so must the last picture, which must not be frame 50's (the
+renderer drew to the end). With OpenGL the renderer must also say that it
+made its objects again after each of the two loads. With the package from
+main it fails with both renderers: `FAIL a load against a straight run
+(opengl): the Vita's memory differs after the load - rewound: 2 of 65536
+blocks differ: 0x70000000 0x70010000; fresh process: 2 of 65536 blocks
+differ: 0x70000000 0x70010000`, and the same with Vulkan. It takes about 85
+seconds.
+
+Tested on jaffanator01 (GCC 14.2, Chimera 414da0c9, llvmpipe and
+lavapipe), with Alien Shooter, Alien Breed, Fruit Ninja, Geometry Wars 3
+and both system software files copied into the content folder: the test
+script 79 passed, 0 failed, 2 skipped (both Dead or Alive 5 Plus, whose
+game was not given), the new legs among the passed, in 2,188 seconds with
+the build. Chimera's package tests: 28 passed, 0 failed. Not proved: a real
+card (only llvmpipe and lavapipe), Windows or macOS, and anything about NGS
+or objects made after a load beyond what is said above.

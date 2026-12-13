@@ -1,0 +1,25 @@
+diff --git a/vita3k/modules/SceGxm/SceGxm.cpp b/vita3k/modules/SceGxm/SceGxm.cpp
+--- a/vita3k/modules/SceGxm/SceGxm.cpp
++++ b/vita3k/modules/SceGxm/SceGxm.cpp
+@@ -1130,9 +1130,21 @@
+             actual_size = state.vdm_buffer_size;
+ 
+             if (state.type == SCE_GXM_CONTEXT_TYPE_IMMEDIATE) {
++#ifdef CHIMERA
++                // Chimera: the commands go on the emulator's heap, never into the VDM ring buffer.
++                // That buffer is the console's memory, and a command holds the emulator's own
++                // pointers: a scene's first command points at copies of its surfaces, made on the
++                // heap by sceGxmBeginScene. After a state load the renderer makes its objects
++                // again, so the heap is laid out differently from a run with no load, and those
++                // pointers, and so the console's memory, came out different.
++                command_allocator_size = 0;
++                command_next_free_pos = 0;
++                command_last_free_pos = 0;
++#else
+                 command_allocator_size = state.vdm_buffer_size / sizeof(renderer::Command);
+                 command_next_free_pos = 0;
+                 command_last_free_pos = command_allocator_size - 1;
++#endif
+             } else {
+                 // setting the vdm buffer size to 0 means we are using it
+                 state.vdm_buffer_size = 0;

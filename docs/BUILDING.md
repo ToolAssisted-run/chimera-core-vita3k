@@ -333,8 +333,10 @@ What runs with nothing provided, which is what CI runs:
   Chimera's turbo states check (threadtest's states at frames 20 and 40 the
   same drawn and not drawn, with the Vulkan renderer and with OpenGL; the
   OpenGL one also fails when the renderer did not make its objects again
-  after each load), Internal Resolution, and Surface Sync (on, off, and on
-  when not named);
+  after each load), a load against a straight run (threadtest's memory and
+  last picture after 60 frames the same with a rewind and from a state in a
+  fresh process, with each renderer), Internal Resolution, and Surface Sync
+  (on, off, and on when not named);
 - a gamepad's sticks with the package's own bindings, worked out as Chimera
   does it (`tests/pad-sticks.py`): each stick pushed up, down, left and right
   must reach InputTest that way, and a movie must record up as positive;
